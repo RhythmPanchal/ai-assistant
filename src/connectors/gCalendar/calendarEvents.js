@@ -16,6 +16,9 @@ export const TAG = Object.freeze({ owner: "rasmalai", date: "rasmalaiDate", slot
 // time was still spent on them.
 const OFF_CALENDAR = new Set(["Skipped", "Rescheduled"]);
 
+// Set explicitly, or the event inherits the calendar's own default notification.
+const REMINDER_MINUTES = 10;
+
 export function isOurs(event) {
     return event?.extendedProperties?.private?.[TAG.owner] === "1";
 }
@@ -37,6 +40,10 @@ export function slotEvent(date, slot, timeZone) {
         description: slot.notes || "",
         start: { dateTime: `${date}T${slot.startTime}:00`, timeZone },
         end: { dateTime: `${endDate}T${slot.endTime}:00`, timeZone },
+        reminders: {
+            useDefault: false,
+            overrides: [{ method: "popup", minutes: REMINDER_MINUTES }],
+        },
         extendedProperties: {
             private: { [TAG.owner]: "1", [TAG.date]: date, [TAG.slot]: slot.slotId },
         },

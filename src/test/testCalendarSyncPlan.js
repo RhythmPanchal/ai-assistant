@@ -41,6 +41,13 @@ test("every event carries the owner, day and slot tags", () => {
     });
 });
 
+test("every event notifies 10 minutes out, not on the calendar's default", () => {
+    assert.deepStrictEqual(slotEvent(DATE, DAY[0], TZ).reminders, {
+        useDefault: false,
+        overrides: [{ method: "popup", minutes: 10 }],
+    });
+});
+
 test("a slot ending at or before its start ends the next day", () => {
     assert.strictEqual(slotEvent(DATE, DAY[2], TZ).end.dateTime, "2026-09-15T00:00:00");
     assert.strictEqual(slotEvent(DATE, slot("s", "22:00", "01:30", "Late"), TZ).end.dateTime, "2026-09-15T01:30:00");
