@@ -30,6 +30,8 @@ const PRICES = {
     // fivefold, which is the one case to revisit this entry for.
     "anthropic:claude-haiku-5-5": { in: 0.10, out: 0.50, cachedIn: 0.01 },
     "anthropic:claude-haiku-4-5": { in: 1.00, out: 5.00, cachedIn: 0.10 },
+    // The eval judge only; in no agent chain.
+    "anthropic:claude-sonnet-5-5": { in: 2.00, out: 10.00, cachedIn: 0.10 },
 
     "gemini:gemini-3.5-flash-lite": { in: 0.30, out: 2.50 },
     "gemini:gemini-3.1-flash-lite": { in: 0.25, out: 1.50 },
