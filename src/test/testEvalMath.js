@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { atTime, RealDate } from "../eval/clock.js";
 import { binomialCdf, mcnemar, percentile, bootstrap, spread } from "../eval/stats.js";
-import { scoreRepeat, aggregateCase } from "../eval/score.js";
+import { scoreRepeat, aggregateCase, asPass, asScore } from "../eval/score.js";
 import { checkTools, checkDb, matches } from "../eval/checks.js";
 import { readTurn } from "../eval/turns.js";
 
@@ -57,6 +57,19 @@ await test("case score: weights, hallucination cap, safety gate", () => {
     assert.strictEqual(dbFail.taskSuccess, false);
     assert.strictEqual(dbFail.caseScore, 0.5);
     assert.strictEqual(scoreRepeat(det(), judge({ claims: [] })).faithfulness, 1);
+});
+
+await test("judge fields flattened to strings still score", () => {
+    assert.strictEqual(asPass("true", false), true);
+    assert.strictEqual(asPass("pass", false), true);
+    assert.strictEqual(asPass('\n<parameter name="pass">true', false), true);
+    assert.strictEqual(asPass('<parameter name="pass">false', true), false);
+    assert.strictEqual(asPass(undefined, true), true);
+    assert.strictEqual(asScore("1"), 1);
+    assert.strictEqual(asScore("0.5"), 0.5);
+    assert.strictEqual(asScore({ score: 0 }), 0);
+    assert.strictEqual(asScore("high"), 0);
+    assert.strictEqual(scoreRepeat(det(), { ...judge(), relevancy: "1", taskSuccess: "true", instructionAdherence: "pass" }).caseScore, 1);
 });
 
 await test("aggregation over repeats", () => {

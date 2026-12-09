@@ -120,6 +120,11 @@ export async function judgeRun(runId, { concurrency = 4, force = false, log = co
             .map(s => `${s.caseId}#${s.repeat}`)
     );
     const todo = cases.filter(c => !c.error && !done.has(`${c.caseId}#${c.repeat}`));
+    // Grades already stored are re-scored for free, so a scoring fix never needs the judge again.
+    for (const s of await db.collection("evalScore").find({ runId, judgeModel: JUDGE, rubricVersion: RUBRIC_VERSION }).toArray()) {
+        const c = cases.find(x => x.caseId === s.caseId && x.repeat === s.repeat);
+        if (c && done.has(`${c.caseId}#${c.repeat}`)) await db.collection("evalScore").updateOne({ _id: s._id }, { $set: scoreRepeat(c.deterministic, s.grade) });
+    }
     log(`[judge] ${todo.length} to grade with ${JUDGE} (rubric ${RUBRIC_VERSION})`);
 
     const provider = makeJudge();
