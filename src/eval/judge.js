@@ -10,7 +10,7 @@ import { pool, sha, truncate } from "./util.js";
 export const JUDGE_MODEL = "claude-sonnet-5-5";
 export const JUDGE = `anthropic:${JUDGE_MODEL}`;
 export const JUDGE_EFFORT = "high";
-export const RUBRIC_VERSION = "v2";
+export const RUBRIC_VERSION = "v3";
 const RUBRIC = readFileSync(new URL(`./rubric/${RUBRIC_VERSION}.md`, import.meta.url), "utf8");
 
 const obj = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
@@ -58,6 +58,7 @@ export function judgeInput(evalCase) {
     const evidence = [
         { id: "N1", kind: "now", text: nowLabel(now) },
         ...(spec.knownBefore ?? []).map((text, i) => ({ id: `K${i + 1}`, kind: "record", text })),
+        { id: "R1", kind: "whole record", text: "The K items are everything on record before this exchange. What they do not list was not on record; a task with no \"pushed back\" was never pushed back." },
         ...(spec.grounding ?? []).map((text, i) => ({ id: `G${i + 1}`, kind: "confirmed", text })),
     ];
     const shown = turns.map((t, i) => {

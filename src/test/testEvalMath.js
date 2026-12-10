@@ -176,7 +176,7 @@ const evalCase = {
 
 await test("judge input: ids, silent turns left out of grading", () => {
     const input = judgeInput(evalCase);
-    assert.deepStrictEqual(input.evidence.map(e => e.id), ["N1", "K1", "G1"]);
+    assert.deepStrictEqual(input.evidence.map(e => e.id), ["N1", "K1", "R1", "G1"]);
     assert.ok(input.evidence[0].text.startsWith("Wednesday 2026-12-02 10:15"));
     assert.deepStrictEqual(input.gradeTurns, [1, 3]);
     assert.deepStrictEqual(input.turns[1].assistant, { id: "A2", text: "", silent: true });
