@@ -8,7 +8,8 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 /** The code a run measures. The console shows the same hashes for the code running now. */
 export function codeVersions() {
     const git = (cmd) => { try { return execSync(cmd, { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return null; } };
-    const head = git("git rev-parse --short HEAD");
+    // A Render deploy may have no .git; Render names the commit in RENDER_GIT_COMMIT.
+    const head = git("git rev-parse --short HEAD") ?? process.env.RENDER_GIT_COMMIT?.slice(0, 7);
     const dirty = git("git status --porcelain -- src") ? "+dirty" : "";
     return {
         gitSha: head ? `${head}${dirty}` : null,
