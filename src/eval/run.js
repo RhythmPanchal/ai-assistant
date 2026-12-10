@@ -1,4 +1,4 @@
-// npm run eval -- [--suite chat,tools] [--only id,id] [--repeat 3] [--label x] [--baseline <runId>|latest]
+// npm run eval -- [--suite chat,tools] [--only id,id] [--repeat 3] [--label x] [--note "what changed"] [--baseline <runId>|latest]
 //                 [--concurrency 4] [--no-judge] [--judge-only <runId>] [--aa <runId>] [--keep] [--verbose]
 import "./clock.js";
 import "dotenv/config";
@@ -159,7 +159,7 @@ async function main() {
     captureLogs(`${REPORT_DIR}/${runId}.log`);
 
     await db.collection("evalRun").insertOne({
-        _id: runId, label, startedAt: new RealDate(), status: "running", fingerprint: fingerprint(),
+        _id: runId, label, note: args.get("note"), startedAt: new RealDate(), status: "running", fingerprint: fingerprint(),
         settings: { repeats, concurrency, suites: suites ?? "all", only: args.get("only")?.split(",") ?? null },
         caseCount: cases.length, baselineRunId: baselineRunId ?? null,
     });
