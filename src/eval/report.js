@@ -134,7 +134,7 @@ export function render(cand, cmp) {
     const { run, overall, vitals: v } = cand;
     const L = [];
     L.push(`# Eval report — ${run._id}`, "");
-    L.push(`Label **${run.label}** · ${run.caseCount} cases × ${run.settings.repeats} repeats · git ${run.fingerprint.gitSha} · judge ${run.fingerprint.judgeModel} (rubric ${run.fingerprint.rubricVersion}) · dataset ${run.fingerprint.datasetVersion}`);
+    L.push(`Label **${run.label}** · ${run.caseCount} cases × ${run.settings.repeats} repeats · git ${run.fingerprint.gitSha} · judge ${JUDGE} (rubric ${RUBRIC_VERSION}) · dataset ${run.fingerprint.datasetVersion}`);
     if (!cand.judged) L.push("", "> Not judged yet: only tool and DB correctness are real; the other metrics read as zero.");
 
     if (cmp) {
