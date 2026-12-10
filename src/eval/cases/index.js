@@ -1,10 +1,11 @@
 import chat from "./chat.js";
 import tools from "./tools.js";
 import multiturn from "./multiturn.js";
-import jobs from "./jobs.js";
+import morning from "./morning.js";
+import night from "./night.js";
 import { hashFiles } from "../util.js";
 
-export const ALL_CASES = [...chat, ...tools, ...multiturn, ...jobs];
+export const ALL_CASES = [...chat, ...tools, ...multiturn, ...morning, ...night];
 export const DATASET_VERSION = hashFiles(new URL(".", import.meta.url).pathname);
 
 // Repeats run as userId + 10000 × repeat, so case ids must stay below 910000.

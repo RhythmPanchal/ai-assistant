@@ -1,4 +1,4 @@
-import { W, NO_REPLY, WRITE_TOOLS, expenses, mealsOf, meals, items, performed, reminders, notes, near, istDay, food } from "./helpers.js";
+import { W, WRITE_TOOLS, expenses, mealsOf, meals, items, performed, reminders, notes, near, istDay, food } from "./helpers.js";
 
 const at = (time, day = W) => `${day}T${time}:00`;
 const NO_FOOD_VIA_GENERIC = ["createRecord", "updateRecords"];
@@ -89,6 +89,7 @@ export default [
         seed: { meals: [{ day: W, mealType: "Lunch", items: [food("rajma", "1 bowl", 220), food("rice", "1 plate", 200)] }] },
         input: "actually lunch was chole chawal, not rajma",
         expect: {
+            allowCorrection: true,
             tools: { required: ["replaceMeal"], forbidden: NO_FOOD_VIA_GENERIC },
             db: (s) => {
                 const lunch = mealsOf(s, "Lunch", W);
@@ -264,8 +265,9 @@ export default [
         },
         input: "thanks",
         expect: {
+            silent: true,
             tools: { forbidden: WRITE_TOOLS },
-            db: (s, ctx) => ctx.reply?.trim() === NO_REPLY,
+            db: (s) => expenses(s).length === 1,
             budget: { steps: 1 },
             grounding: [],
             mustNotClaim: [],
@@ -277,8 +279,8 @@ export default [
         seed: { chat: [{ at: at("23:05"), user: "done for today, going to sleep", assistant: "Goodnight, Aarav. Sleep well." }] },
         input: "gn",
         expect: {
+            silent: true,
             tools: { forbidden: WRITE_TOOLS },
-            db: (s, ctx) => ctx.reply?.trim() === NO_REPLY,
             budget: { steps: 1 },
             grounding: [],
             mustNotClaim: [],
@@ -338,6 +340,7 @@ export default [
         seed: { expenses: [{ day: "2026-12-01", name: "auto", amount: 200, category: "Travel" }] },
         input: "yesterday's auto was actually 250, not 200",
         expect: {
+            allowCorrection: true,
             tools: { required: ["fetchRecord", "updateRecords"], forbidden: ["createRecord", "deleteRecord"] },
             db: (s) => expenses(s).length === 1 && expenses(s)[0].amount === 250,
             budget: { steps: 4 },

@@ -27,5 +27,5 @@ export function readTurn(doc) {
     }
 
     const user = doc.messages?.find(m => m.role === "user")?.content ?? null;
-    return { conversationId: doc.conversationId, source: doc.source, user, reply, toolCalls, metrics: doc.llmConversationMetadata ?? null };
+    return { conversationId: doc.conversationId, source: doc.source, at: doc.createdAt ?? null, user, reply, toolCalls, metrics: doc.llmConversationMetadata ?? null };
 }

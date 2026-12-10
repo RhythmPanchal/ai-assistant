@@ -23,11 +23,11 @@ export function knownBefore(user, seed = {}) {
     for (const d of seed.schedule ?? []) {
         for (const s of d.slots) before.push(`Planned for ${d.day}: ${s.startTime}-${s.endTime} ${s.title} (${s.status ?? "Planned"})`);
     }
-    for (const p of seed.performed ?? []) before.push(`Work logged for ${p.day}: ${p.title}, ${p.minutes} min`);
+    for (const p of seed.performed ?? []) before.push(`Work logged for ${p.day}: ${p.title}, ${p.minutes} min (not linked to a task)`);
     if (!seed.performed?.length) lines.push("No work has been logged in the last 7 days.");
     for (const r of seed.reminders ?? []) before.push(`Reminder "${r.title}" at ${r.at.replace("T", " ").slice(0, 16)}${r.cron ? `, repeating ${r.cron}` : ""} (${r.status ?? "active"})`);
     for (const f of seed.flows ?? []) before.push(`Routine still open: ${f.flowType}, started ${f.startedAt.replace("T", " ").slice(0, 16)}`);
-    for (const c of seed.chat ?? []) before.push(`At ${c.at.slice(11, 16)} the person said "${c.user}" and the assistant replied "${c.assistant}"`);
+    for (const c of seed.chat ?? []) before.push(`At ${c.at.replace("T", " ").slice(0, 16)} the person said "${c.user}" and the assistant replied "${c.assistant}"`);
 
     return [...lines, ...(before.length ? before : ["Nothing else was on record before this exchange."])];
 }

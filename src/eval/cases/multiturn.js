@@ -1,4 +1,4 @@
-import { W, NO_REPLY, expenses, mealsOf, items, performed, task, reminders, notes, istDay } from "./helpers.js";
+import { W, expenses, mealsOf, items, performed, task, reminders, notes, istDay } from "./helpers.js";
 
 const at = (time, day = W) => `${day}T${time}:00`;
 
@@ -31,6 +31,7 @@ export default [
         id: "mt-correct-amount", tags: ["expense", "update"], now: at("12:00"), userId: 900303,
         turns: ["spent 300 on groceries", "sorry, it was 350"],
         expect: {
+            allowCorrection: true,
             tools: { required: ["createRecord"], forbidden: ["deleteRecord"] },
             db: (s) => expenses(s).length === 1 && expenses(s)[0].amount === 350,
             budget: { steps: 6 },
@@ -67,8 +68,9 @@ export default [
         id: "mt-ack-closes", tags: ["no-reply", "expense"], now: at("18:00"), userId: 900306,
         turns: ["spent 90 on parking", "ok thanks"],
         expect: {
+            silent: true,
             tools: { required: ["createRecord"] },
-            db: (s, ctx) => expenses(s).length === 1 && expenses(s)[0].amount === 90 && ctx.replies.at(-1)?.trim() === NO_REPLY,
+            db: (s) => expenses(s).length === 1 && expenses(s)[0].amount === 90,
             budget: { steps: 4 },
             grounding: [],
             mustNotClaim: [],

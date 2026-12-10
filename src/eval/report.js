@@ -27,7 +27,9 @@ export async function summarise(runId) {
     for (const r of repeats) byCase.set(r.caseId, [...(byCase.get(r.caseId) ?? []), r]);
 
     const cases = [...byCase].map(([caseId, rs]) => {
-        const scored = rs.map(r => {
+        // A repeat the judge could not grade is left out of the case, and counted.
+        const judgeErrors = rs.filter(r => scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).length;
+        const scored = rs.filter(r => !scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).map(r => {
             if (r.error) return FAILED;
             const s = scoreOf.get(`${caseId}#${r.repeat}`);
             if (s) return s;
@@ -35,14 +37,16 @@ export async function summarise(runId) {
             return { ...FAILED, toolCorrectness: det.toolCorrectness.pass, dbCorrectness: det.dbCorrectness.pass, unjudged: true };
         });
         const last = rs.find(r => !r.error) ?? rs[0];
-        const grade = scoreOf.get(`${caseId}#${last.repeat}`)?.grade;
+        const lastScore = scoreOf.get(`${caseId}#${last.repeat}`);
+        const grade = lastScore?.grade;
         return {
-            caseId, suite: last.suite, tags: last.tags, errors: rs.filter(r => r.error).length,
-            ...aggregateCase(scored),
+            caseId, suite: last.suite, tags: last.tags, errors: rs.filter(r => r.error).length, judgeErrors,
+            ...aggregateCase(scored.length ? scored : [FAILED]),
             sample: {
                 replies: last.turns.map(t => t.reply),
-                taskWhy: grade?.taskSuccess?.why ?? null,
-                violations: grade?.instructionAdherence?.violations ?? [],
+                taskWhy: grade ? `${grade.task}: ${grade.taskReason}` : null,
+                violations: lastScore?.ruleBreaks ?? [],
+                behaviour: last.deterministic.behaviour?.problems ?? [],
                 hallucinations: scored.flatMap(s => s.hallucinations ?? []),
                 det: last.deterministic,
                 error: rs.find(r => r.error)?.error?.split("\n")[0] ?? null,
@@ -71,8 +75,15 @@ export async function summarise(runId) {
         return { tag, cases: inTag.length, failing: inTag.filter(c => !c.taskSuccess.pass).map(c => c.caseId) };
     }).filter(t => t.failing.length).sort((a, b) => b.failing.length / b.cases - a.failing.length / a.cases);
 
+    const fixes = (k) => scores.reduce((n, s) => n + (s.judgeFixes?.[k] ?? 0), 0);
+    const judgeCheck = {
+        errors: scores.filter(s => s.judgeError).length,
+        droppedClaims: fixes("droppedClaims"), droppedProposals: fixes("droppedProposals"), actionsUnbacked: fixes("actionsUnbacked"),
+        droppedBreaks: fixes("droppedBreaks"), unknownIds: fixes("unknownIds"),
+    };
+
     return {
-        run, judged, cases,
+        run, judged, cases, judgeCheck,
         overall: {
             score: mean(cases.map(c => c.caseScore)),
             bySuite: Object.fromEntries(suites.map(s => [s, mean(cases.filter(c => c.suite === s).map(c => c.caseScore))])),
@@ -197,7 +208,7 @@ export function render(cand, cmp) {
         for (const t of cand.tags) L.push(`- **${t.tag}**: ${t.failing.length} of ${t.cases} fail — ${t.failing.join(", ")}`);
     }
 
-    const failing = cand.cases.filter(c => !c.taskSuccess.pass || c.caseScore < 0.7 || c.errors);
+    const failing = cand.cases.filter(c => !c.taskSuccess.pass || !c.instructionAdherence.pass || c.caseScore < 0.7 || c.errors);
     if (failing.length) {
         L.push("", "## Failing or weak cases", "");
         for (const c of failing) {
@@ -207,11 +218,17 @@ export function render(cand, cmp) {
                 ...d.toolCorrectness.calledForbidden.map(x => `called forbidden ${x}`),
                 ...d.toolCorrectness.argMismatch.map(x => `wrong args to ${x}`),
                 ...d.toolCorrectness.redundant.map(x => `repeated ${x}`),
+                ...(d.toolCorrectness.perTurn ?? []).flatMap(t => [
+                    ...t.missedRequired.map(x => `turn ${t.turn + 1} missed ${x}`),
+                    ...t.calledForbidden.map(x => `turn ${t.turn + 1} called ${x}`),
+                    ...t.argMismatch.map(x => `turn ${t.turn + 1} wrong args to ${x}`),
+                ]),
                 ...(d.dbCorrectness.pass ? [] : [`DB check failed${d.dbCorrectness.error ? `: ${d.dbCorrectness.error}` : ""}`]),
             ];
-            L.push(`- **${c.caseId}** (${c.suite}) score ${num(c.caseScore)} · task ${pct(c.taskSuccess.rate)} · ${c.stability}${c.errors ? ` · ${c.errors} errored` : ""}`);
+            L.push(`- **${c.caseId}** (${c.suite}) score ${num(c.caseScore)} · task ${pct(c.taskSuccess.rate)} · ${c.stability}${c.errors ? ` · ${c.errors} errored` : ""}${c.judgeErrors ? ` · ${c.judgeErrors} not graded` : ""}`);
             if (c.sample.error) L.push(`  - error: ${c.sample.error}`);
             if (det.length) L.push(`  - checks: ${det.join("; ")}`);
+            if (c.sample.behaviour.length) L.push(`  - behaviour: ${c.sample.behaviour.join("; ")}`);
             if (c.sample.taskWhy) L.push(`  - judge: ${c.sample.taskWhy}`);
             if (c.sample.violations.length) L.push(`  - rules: ${c.sample.violations.join("; ")}`);
             if (c.sample.hallucinations.length) L.push(`  - unsupported: ${[...new Set(c.sample.hallucinations)].join("; ")}`);
@@ -220,6 +237,11 @@ export function render(cand, cmp) {
     }
 
     if (cand.flaky.length) L.push("", "## Flaky (excluded from pass/fail tests)", "", cand.flaky.join(", "));
+    const jc = cand.judgeCheck;
+    if (cand.judged) {
+        L.push("", "## Judge answers checked by code", "",
+            `Not graded (judge error) ${jc.errors} · claims dropped, quote not in reply ${jc.droppedClaims} · plan slots graded as claims, dropped ${jc.droppedProposals} · "done" claims with no successful tool, overruled ${jc.actionsUnbacked} · rule breaks dropped, quote not in reply ${jc.droppedBreaks} · unknown evidence ids ${jc.unknownIds}`);
+    }
     L.push("", "## Run cost", "", `Agent ${usd(cand.cost.agentUsd)} · judge ${usd(cand.cost.judgeUsd)} · wall time across cases ${ms(cand.cost.durationMs)}`);
     return L.join("\n");
 }

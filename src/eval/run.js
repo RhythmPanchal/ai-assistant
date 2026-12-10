@@ -110,7 +110,7 @@ async function runOne(c, repeat, runId) {
     const snap = await snapshot(userId);
     const replies = turns.map(t => t.reply);
     const ctx = { ids, opener, replies, reply: replies.at(-1) ?? null, calls: turns.flatMap(t => t.toolCalls) };
-    const det = deterministic(c.expect, { turns, snap, ctx });
+    const det = deterministic(c.expect, { turns, snap, ctx, now: c.now });
     if (!args.has("keep")) await wipe(userId);
 
     const doc = {
@@ -120,7 +120,7 @@ async function runOne(c, repeat, runId) {
             intent: c.expect.intent, knownBefore: knownBefore(user, c.seed),
             grounding: c.expect.grounding ?? [], mustNotClaim: c.expect.mustNotClaim ?? [],
         },
-        turns: turns.map(({ source, user: said, reply, toolCalls, metrics }) => ({ source, user: said, reply, toolCalls, metrics })),
+        turns: turns.map(({ source, at, user: said, reply, toolCalls, metrics }) => ({ source, at: at ?? null, user: said, reply, toolCalls, metrics })),
         opener, metrics: sumMetrics(turns), snapshot: snap, deterministic: det, error,
         durationMs: RealDate.now() - started, createdAt: new RealDate(),
     };
@@ -128,7 +128,7 @@ async function runOne(c, repeat, runId) {
     await db.collection("evalCase").replaceOne({ runId, caseId: c.id, repeat }, doc, { upsert: true });
 
     const mark = (ok) => (ok ? "✓" : "✗");
-    out(`  ${error ? "ERROR" : "     "} ${c.id}#${repeat}  tools ${mark(det.toolCorrectness.pass)}  db ${mark(det.dbCorrectness.pass)}  ${(doc.durationMs / 1000).toFixed(1)}s` +
+    out(`  ${error ? "ERROR" : "     "} ${c.id}#${repeat}  tools ${mark(det.toolCorrectness.pass)}  db ${mark(det.dbCorrectness.pass)}  behaviour ${mark(det.behaviour.pass)}  ${(doc.durationMs / 1000).toFixed(1)}s` +
         (error ? `  ${error.split("\n")[0]}` : ""));
     return doc;
 }
