@@ -2,7 +2,6 @@ import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
 import { estimateCost } from "../config/pricing.js";
 import { NO_REPLY } from "./checks.js";
-import { evalDb } from "./fixtures.js";
 import { parsePlan } from "./plan.js";
 import { scoreRepeat } from "./score.js";
 import { pool, sha, truncate } from "./util.js";
@@ -166,6 +165,8 @@ export async function grade(client, input) {
 
 /** Grade every stored repeat of a run that has no grade from this judge yet; re-score the ones that do. */
 export async function judgeRun(runId, { concurrency = 4, force = false, log = console.log } = {}) {
+    // Imported here, not at the top: fixtures swaps the global Date, and the admin console imports this file.
+    const { evalDb } = await import("./fixtures.js");
     const db = await evalDb();
     const cases = await db.collection("evalCase").find({ runId }).sort({ caseId: 1, repeat: 1 }).toArray();
     const key = (c) => ({ runId, caseId: c.caseId, repeat: c.repeat, judgeModel: JUDGE, rubricVersion: RUBRIC_VERSION });

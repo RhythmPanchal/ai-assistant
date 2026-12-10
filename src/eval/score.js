@@ -56,3 +56,41 @@ export function aggregateCase(repeats) {
     out.stability = wins === k ? "stable pass" : wins === 0 ? "stable fail" : "flaky";
     return out;
 }
+
+const FAILED = { caseScore: 0, faithfulness: 0, relevancy: 0, ...Object.fromEntries(BINARY.map(m => [m, false])) };
+
+/** A run's stored repeats and scores -> one row per case. A repeat the judge could not grade is left out, and counted. */
+export function caseRows(repeats, scores) {
+    const scoreOf = new Map(scores.map(s => [`${s.caseId}#${s.repeat}`, s]));
+    const byCase = new Map();
+    for (const r of repeats) byCase.set(r.caseId, [...(byCase.get(r.caseId) ?? []), r]);
+
+    return [...byCase].map(([caseId, rs]) => {
+        const judgeErrors = rs.filter(r => scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).length;
+        const scored = rs.filter(r => !scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).map(r => {
+            if (r.error) return FAILED;
+            const s = scoreOf.get(`${caseId}#${r.repeat}`);
+            if (s) return s;
+            const det = r.deterministic;
+            return { ...FAILED, toolCorrectness: det.toolCorrectness.pass, dbCorrectness: det.dbCorrectness.pass, unjudged: true };
+        });
+        const last = rs.find(r => !r.error) ?? rs[0];
+        return {
+            caseId, suite: last.suite, tags: last.tags, errors: rs.filter(r => r.error).length, judgeErrors,
+            ...aggregateCase(scored.length ? scored : [FAILED]),
+        };
+    });
+}
+
+/** Case rows -> the run's headline numbers. */
+export function overall(cases) {
+    const suites = [...new Set(cases.map(c => c.suite))];
+    return {
+        score: mean(cases.map(c => c.caseScore)),
+        bySuite: Object.fromEntries(suites.map(s => [s, mean(cases.filter(c => c.suite === s).map(c => c.caseScore))])),
+        rates: Object.fromEntries(BINARY.map(m => [m, cases.filter(c => c[m].pass).length / cases.length])),
+        faithfulness: mean(cases.map(c => c.faithfulness)),
+        relevancy: mean(cases.map(c => c.relevancy)),
+        hallucinationPerReply: cases.length ? 1 - mean(cases.map(c => c.noHallucination.rate)) : null,
+    };
+}

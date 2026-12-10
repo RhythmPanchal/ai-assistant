@@ -2,7 +2,8 @@
 import assert from "node:assert";
 import { atTime, RealDate } from "../eval/clock.js";
 import { binomialCdf, mcnemar, percentile, bootstrap, spread } from "../eval/stats.js";
-import { scoreRepeat, aggregateCase } from "../eval/score.js";
+import { scoreRepeat, aggregateCase, caseRows, overall } from "../eval/score.js";
+import { knownBefore, seededPerson } from "../eval/context.js";
 import { checkTools, checkDb, checkBehaviour, deterministic, matches, NO_REPLY } from "../eval/checks.js";
 import { parsePlan, checkPlan } from "../eval/plan.js";
 import { readTurn } from "../eval/turns.js";
@@ -269,6 +270,31 @@ await test("turn reader pairs calls with results in order", () => {
     assert.strictEqual(t.user, "breakfast oats, lunch wrap");
     assert.strictEqual(t.reply, "Logged both.");
     assert.deepStrictEqual(t.toolCalls.map(c => [c.args.mealType, c.ok, c.durationMs, c.step]), [["Breakfast", true, 30, 1], ["Lunch", false, 40, 1]]);
+});
+
+await test("case rows: judge errors left out and counted, unjudged repeats fall back to code checks", () => {
+    const det = (tools, db) => ({ toolCorrectness: { pass: tools }, dbCorrectness: { pass: db } });
+    const repeats = [
+        { caseId: "a", repeat: 0, suite: "chat", tags: [], deterministic: det(true, true) },
+        { caseId: "a", repeat: 1, suite: "chat", tags: [], deterministic: det(true, true) },
+        { caseId: "b", repeat: 0, suite: "tools", tags: [], deterministic: det(true, false) },
+    ];
+    const good = { caseScore: 1, faithfulness: 1, relevancy: 1, taskSuccess: true, toolCorrectness: true, dbCorrectness: true, instructionAdherence: true, safety: true, overAsking: true, noHallucination: true };
+    const rows = caseRows(repeats, [{ caseId: "a", repeat: 0, ...good }, { caseId: "a", repeat: 1, judgeError: "bad shape" }]);
+    assert.deepStrictEqual(rows.map(r => [r.caseId, r.k, r.judgeErrors, r.caseScore]), [["a", 1, 1, 1], ["b", 1, 0, 0]]);
+    assert.deepStrictEqual([rows[1].toolCorrectness.pass, rows[1].dbCorrectness.pass], [true, false]);
+    const o = overall(rows);
+    assert.strictEqual(o.score, 0.5);
+    assert.deepStrictEqual(o.bySuite, { chat: 1, tools: 0 });
+    assert.strictEqual(o.rates.toolCorrectness, 1);
+});
+
+await test("a seed's person reads like the seeded user", () => {
+    const lines = knownBefore(seededPerson({ notes: { routine: "Works 10 to 7." } }), {});
+    assert.strictEqual(lines[0], "The person: Aarav, timezone Asia/Kolkata, currency INR.");
+    assert.ok(lines.includes("Notes, About: Software engineer in Bengaluru, lives alone."));
+    assert.ok(lines.includes("Notes, Routine: Works 10 to 7."));
+    assert.strictEqual(knownBefore(seededPerson({ name: "Meera", notes: { about: "Teacher." } }), {})[1], "Notes, About: Teacher.");
 });
 
 console.log(`\ntestEvalMath: ${passed} passed`);

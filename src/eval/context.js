@@ -1,3 +1,12 @@
+// Who each case's person is, unless its seed says otherwise.
+export const PERSON = { name: "Aarav", timezone: "Asia/Kolkata", currency: "INR", about: "Software engineer in Bengaluru, lives alone." };
+
+/** The person a seed describes, shaped as knownBefore reads a user, without seeding one. */
+export function seededPerson({ notes = {}, ...user } = {}) {
+    const all = { ...notes, about: notes.about ?? PERSON.about };
+    return { ...PERSON, ...user, notes: Object.fromEntries(Object.entries(all).map(([k, text]) => [k, { text }])) };
+}
+
 // What was on record before the exchange, in plain lines for the judge. Built from the case seed.
 const LABELS = { about: "About", routine: "Routine", habits: "Habits", shortTermGoals: "Short-term goals", longTermGoals: "Long-term goals", behaviour: "Behaviour" };
 

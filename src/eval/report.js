@@ -3,10 +3,9 @@ import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { evalDb } from "./fixtures.js";
 import { JUDGE, RUBRIC_VERSION } from "./judge.js";
-import { aggregateCase, BINARY, SCORES } from "./score.js";
+import { BINARY, caseRows, overall, SCORES } from "./score.js";
 import { bootstrap, mcnemar, mean, spread } from "./stats.js";
 
-const FAILED = { caseScore: 0, faithfulness: 0, relevancy: 0, ...Object.fromEntries(BINARY.map(m => [m, false])), taskSuccess: false };
 const GUARDED = ["datasetVersion", "judgeModel", "rubricVersion"];
 
 const pct = (x) => (x === null || x === undefined ? "–" : `${(x * 100).toFixed(0)}%`);
@@ -23,31 +22,19 @@ export async function summarise(runId) {
     const scoreOf = new Map(scores.map(s => [`${s.caseId}#${s.repeat}`, s]));
     const judged = scores.length > 0;
 
-    const byCase = new Map();
-    for (const r of repeats) byCase.set(r.caseId, [...(byCase.get(r.caseId) ?? []), r]);
-
-    const cases = [...byCase].map(([caseId, rs]) => {
-        // A repeat the judge could not grade is left out of the case, and counted.
-        const judgeErrors = rs.filter(r => scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).length;
-        const scored = rs.filter(r => !scoreOf.get(`${caseId}#${r.repeat}`)?.judgeError).map(r => {
-            if (r.error) return FAILED;
-            const s = scoreOf.get(`${caseId}#${r.repeat}`);
-            if (s) return s;
-            const det = r.deterministic;
-            return { ...FAILED, toolCorrectness: det.toolCorrectness.pass, dbCorrectness: det.dbCorrectness.pass, unjudged: true };
-        });
+    const cases = caseRows(repeats, scores).map(row => {
+        const rs = repeats.filter(r => r.caseId === row.caseId);
         const last = rs.find(r => !r.error) ?? rs[0];
-        const lastScore = scoreOf.get(`${caseId}#${last.repeat}`);
+        const lastScore = scoreOf.get(`${row.caseId}#${last.repeat}`);
         const grade = lastScore?.grade;
         return {
-            caseId, suite: last.suite, tags: last.tags, errors: rs.filter(r => r.error).length, judgeErrors,
-            ...aggregateCase(scored.length ? scored : [FAILED]),
+            ...row,
             sample: {
                 replies: last.turns.map(t => t.reply),
                 taskWhy: grade ? `${grade.task}: ${grade.taskReason}` : null,
                 violations: lastScore?.ruleBreaks ?? [],
                 behaviour: last.deterministic.behaviour?.problems ?? [],
-                hallucinations: scored.flatMap(s => s.hallucinations ?? []),
+                hallucinations: rs.flatMap(r => scoreOf.get(`${row.caseId}#${r.repeat}`)?.hallucinations ?? []),
                 det: last.deterministic,
                 error: rs.find(r => r.error)?.error?.split("\n")[0] ?? null,
             },
@@ -69,7 +56,6 @@ export async function summarise(runId) {
         if (Number.isFinite(c.durationMs)) t.durations.push(c.durationMs);
     }
 
-    const suites = [...new Set(cases.map(c => c.suite))];
     const tags = [...new Set(cases.flatMap(c => c.tags))].map(tag => {
         const inTag = cases.filter(c => c.tags.includes(tag));
         return { tag, cases: inTag.length, failing: inTag.filter(c => !c.taskSuccess.pass).map(c => c.caseId) };
@@ -84,14 +70,7 @@ export async function summarise(runId) {
 
     return {
         run, judged, cases, judgeCheck,
-        overall: {
-            score: mean(cases.map(c => c.caseScore)),
-            bySuite: Object.fromEntries(suites.map(s => [s, mean(cases.filter(c => c.suite === s).map(c => c.caseScore))])),
-            rates: Object.fromEntries(BINARY.map(m => [m, cases.filter(c => c[m].pass).length / cases.length])),
-            faithfulness: mean(cases.map(c => c.faithfulness)),
-            relevancy: mean(cases.map(c => c.relevancy)),
-            hallucinationPerReply: repeats.length ? 1 - mean(cases.map(c => c.noHallucination.rate)) : null,
-        },
+        overall: overall(cases),
         vitals: {
             turns: turns.length,
             latency: spread(turns.map(t => t.metrics.durationMs)),

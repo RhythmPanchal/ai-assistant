@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+export const EVAL_DB = "Rasmalai-eval";
+
 /** Run fn over items with at most n in flight; results keep item order. */
 export async function pool(items, n, fn) {
     const out = new Array(items.length);

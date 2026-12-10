@@ -2,11 +2,10 @@
 //                 [--concurrency 4] [--no-judge] [--judge-only <runId>] [--aa <runId>] [--keep] [--verbose]
 import "./clock.js";
 import "dotenv/config";
-import { execSync } from "node:child_process";
 import { createWriteStream, mkdirSync } from "node:fs";
 import { format } from "node:util";
 import { atTime, RealDate } from "./clock.js";
-import { flags, hashFiles, pool, sha } from "./util.js";
+import { flags, pool } from "./util.js";
 import { knownBefore } from "./context.js";
 
 const args = flags();
@@ -16,12 +15,12 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 const REPORT_DIR = `${ROOT}docs/eval-reports`;
 
 const [{ ensureIndexes }, { runAgent }, { runWithUserContext }, { openFlow }, { goodNightFlow }, { goodMorningJob }, { composeNightOpener },
-    { resolveTaskChain }, { toolRegistry }, fixtures, { deterministic }, { judgeRun, JUDGE, RUBRIC_VERSION }, { loadCases, DATASET_VERSION }, { writeReport }] =
+    { codeVersions }, fixtures, { deterministic }, { judgeRun, JUDGE, RUBRIC_VERSION }, { loadCases, DATASET_VERSION }, { writeReport }] =
     await Promise.all([
         import("../tools/mongo/mongoClient.js"), import("../agent/agent.js"), import("../identity/userContext.js"),
         import("../scheduler/flows/activeFlowsRepo.js"), import("../agent/flows/goodNightFlow.js"),
         import("../scheduler/jobs/goodMorningJob.js"), import("../scheduler/jobs/goodNightJob.js"),
-        import("../agent/llm/createProvider.js"), import("../agent/tools/ToolRegistry.js"), import("./fixtures.js"),
+        import("./fingerprint.js"), import("./fixtures.js"),
         import("./checks.js"), import("./judge.js"), import("./cases/index.js"), import("./report.js"),
     ]);
 const { evalDb, wipe, seed, snapshot, turnsOf } = fixtures;
@@ -35,21 +34,7 @@ function captureLogs(file) {
     Object.assign(console, { log: write, info: write, warn: write, error: write, debug: write });
 }
 
-function fingerprint() {
-    const git = (cmd) => { try { return execSync(cmd, { cwd: ROOT }).toString().trim(); } catch { return null; } };
-    const dirty = git("git status --porcelain -- src") ? "+dirty" : "";
-    const chains = Object.fromEntries(["conversation", "goodMorning", "goodNight"].map(t => [t, resolveTaskChain(t).map(e => `${e.provider}:${e.model}`).join(" -> ")]));
-    return {
-        gitSha: `${git("git rev-parse --short HEAD")}${dirty}`,
-        promptHash: hashFiles(`${ROOT}src/agent/instruction.js`, `${ROOT}src/agent/flows`),
-        toolSetHash: sha(JSON.stringify(toolRegistry.getToolDeclarations())),
-        skillSetHash: hashFiles(`${ROOT}src/agent/skills`),
-        chains,
-        datasetVersion: DATASET_VERSION,
-        rubricVersion: RUBRIC_VERSION,
-        judgeModel: JUDGE,
-    };
-}
+const fingerprint = () => ({ ...codeVersions(), datasetVersion: DATASET_VERSION, rubricVersion: RUBRIC_VERSION, judgeModel: JUDGE });
 
 function sumMetrics(turns) {
     const ms = turns.map(t => t.metrics).filter(Boolean);

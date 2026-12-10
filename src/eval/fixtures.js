@@ -1,10 +1,11 @@
 import { Double } from "mongodb";
 import { getDB } from "../tools/mongo/mongoClient.js";
 import { RealDate } from "./clock.js";
+import { PERSON } from "./context.js";
 import { readTurn } from "./turns.js";
+import { EVAL_DB } from "./util.js";
 
-export const EVAL_DB = "Rasmalai-eval";
-const TZ = "Asia/Kolkata";
+const TZ = PERSON.timezone;
 
 // Everything a turn can write for a user, wiped before and after each case.
 const USER_COLLECTIONS = [
@@ -43,10 +44,10 @@ function userDoc(userId, u = {}) {
     const { notes = {}, preferences = {}, ...rest } = u;
     return {
         userId,
-        name: "Aarav",
+        name: PERSON.name,
         timezone: TZ,
         locale: "en-IN",
-        currency: "INR",
+        currency: PERSON.currency,
         status: "active",
         enabledSkills: null,
         onboardedAt: at("2026-10-01T10:00:00"),
@@ -55,7 +56,7 @@ function userDoc(userId, u = {}) {
         evalUser: true,
         preferences: { triggersOptIn: true, morningHour: 9, nightHour: 22, dayStartHour: 4, llmTrace: false, ...preferences },
         notes: {
-            about: note(notes.about ?? "Software engineer in Bengaluru, lives alone."),
+            about: note(notes.about ?? PERSON.about),
             routine: note(notes.routine),
             habits: note(notes.habits),
             shortTermGoals: note(notes.shortTermGoals),
