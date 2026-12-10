@@ -1,4 +1,5 @@
 // npm run eval:report -- <runId> [--baseline <runId>]
+import "dotenv/config";
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { evalDb } from "./fixtures.js";
@@ -235,7 +236,6 @@ export async function writeReport(runId, baselineRunId, dir) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-    await import("dotenv/config");
     const { flags } = await import("./util.js");
     const args = flags();
     process.env.MONGODB_DB_NAME = args.get("db", "Rasmalai-eval");
