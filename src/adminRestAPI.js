@@ -5,7 +5,13 @@ import { USERS } from "./tools/mongo/schema/usersSchema.js";
 import { USER_IDENTITY } from "./tools/mongo/schema/userIdentitySchema.js";
 import { CHAT_HISTORY } from "./tools/mongo/schema/chatHistorySchema.js";
 import { runWithUserContext } from "./identity/userContext.js";
-import { runAgent } from "./agent/agent.js";
+import { runAgent, FLOW_OVERLAYS } from "./agent/agent.js";
+import { buildSystemInstruction, SECTION_ORDER } from "./agent/instruction.js";
+import { SKILLS } from "./agent/skills/index.js";
+import { toolRegistry } from "./agent/tools/ToolRegistry.js";
+import { dataset, getRun, getRunCase, listRuns, setNote } from "./eval/browse.js";
+import { codeVersions } from "./eval/fingerprint.js";
+import { EVAL_DB } from "./eval/util.js";
 import {
     IST_TIMEZONE,
     dayScope,
@@ -385,5 +391,70 @@ router.get("/admin/users/:userId/history", async (req, res) => {
         res.status(500).json({ error: String(err.message || err) });
     }
 });
+
+// The model's instruction, routines, skills and tools, read from the code this server runs.
+router.get("/admin/agent", (req, res) => {
+    try {
+        res.json({
+            versions: codeVersions(),
+            sections: SECTION_ORDER.map(key => ({
+                key,
+                text: buildSystemInstruction([], { order: [key], carriedFrom: key === "earlier" ? "<an earlier day>" : null }),
+            })),
+            routines: Object.entries(FLOW_OVERLAYS).map(([flowType, text]) => ({ flowType, text: text.trim() })),
+            skills: Object.values(SKILLS).map(({ name, summary, toolNames, instruction }) => ({ name, summary, toolNames, instruction: instruction.trim() })),
+            tools: toolRegistry.getAllTools().map(t => t.toFunctionDeclaration()).map(d => ({
+                ...d, readOnly: toolRegistry.isReadOnly(d.name), declared: toolRegistry.isDeclared(d.name),
+            })),
+        });
+    } catch (err) {
+        console.error("[admin] /admin/agent failed:", err);
+        res.status(500).json({ error: String(err.message || err) });
+    }
+});
+
+router.get("/admin/eval/dataset", (req, res) => {
+    res.json(dataset());
+});
+
+// Eval results live in their own database on the same cluster.
+const evalDb = async () => (await getDB()).client.db(EVAL_DB);
+
+function evalRoute(name, handler) {
+    return async (req, res) => {
+        try {
+            await handler(req, res);
+        } catch (err) {
+            console.error(`[admin] ${name} failed:`, err);
+            res.status(500).json({ error: String(err.message || err) });
+        }
+    };
+}
+
+router.get("/admin/eval/runs", evalRoute("/admin/eval/runs", async (req, res) => {
+    res.json({ runs: await listRuns(await evalDb()) });
+}));
+
+router.get("/admin/eval/runs/:runId", evalRoute("/admin/eval/runs/:runId", async (req, res) => {
+    const run = await getRun(await evalDb(), req.params.runId);
+    if (!run) return res.status(404).json({ error: `No run ${req.params.runId}.` });
+    res.json(run);
+}));
+
+router.get("/admin/eval/runs/:runId/cases/:caseId", evalRoute("/admin/eval/runs/:runId/cases/:caseId", async (req, res) => {
+    const found = await getRunCase(await evalDb(), req.params.runId, req.params.caseId);
+    if (!found) return res.status(404).json({ error: `No ${req.params.caseId} in ${req.params.runId}.` });
+    res.json(found);
+}));
+
+router.patch("/admin/eval/runs/:runId", evalRoute("PATCH /admin/eval/runs/:runId", async (req, res) => {
+    const note = req.body?.note;
+    if (note !== null && typeof note !== "string") return res.status(400).json({ error: "note must be a string, or null to clear it." });
+    if (note?.length > 200) return res.status(400).json({ error: "note must be 200 characters or fewer." });
+
+    const text = note?.trim() || null;
+    if (!await setNote(await evalDb(), req.params.runId, text)) return res.status(404).json({ error: `No run ${req.params.runId}.` });
+    res.json({ runId: req.params.runId, note: text });
+}));
 
 export default router;

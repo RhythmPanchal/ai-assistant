@@ -120,6 +120,38 @@ ok("PATCH is offered, or the settings route is unreachable from a browser",
     (res.headers.get("access-control-allow-methods") || "").includes("PATCH"),
     String(res.headers.get("access-control-allow-methods")));
 
+res = await call("/admin/agent");
+ok("the agent page needs the token like everything else", res.status === 401, `got ${res.status}`);
+
+res = await call("/admin/agent", { headers: auth });
+const agent = await res.json();
+ok("the agent page lists every section in the order the model reads them",
+    agent.sections?.map(s => s.key).join() === "identity,profile,recent,now,hardRules,defaults,output,earlier",
+    JSON.stringify(agent.sections?.map(s => s.key)));
+ok("each always-sent section carries its text", agent.sections?.find(s => s.key === "hardRules")?.text.includes("HARD RULES"));
+ok("the three routines are listed", agent.routines?.map(r => r.flowType).sort().join() === "goodMorning,goodNight,onboarding",
+    JSON.stringify(agent.routines?.map(r => r.flowType)));
+ok("tools come with their declarations", agent.tools?.length > 20 && agent.tools.every(t => t.name && t.description && t.parameters));
+ok("a skill-only tool is marked as not declared",
+    agent.tools?.find(t => t.name === "updateUserSettings")?.declared === false && agent.tools.find(t => t.name === "createTask")?.declared === true);
+ok("reads are told apart from writes", agent.tools?.find(t => t.name === "fetchRecord")?.readOnly === true && agent.tools.find(t => t.name === "createTask")?.readOnly === false);
+ok("the page names the code it read", typeof agent.versions?.promptHash === "string" && typeof agent.versions?.toolSetHash === "string");
+
+res = await call("/admin/eval/dataset", { headers: auth });
+const data = await res.json();
+const refine = data.cases?.find(c => c.id === "job-morning-refine");
+ok("the dataset lists every case", data.cases?.length > 50 && typeof data.version === "string", `got ${data.cases?.length}`);
+ok("a case shows what was on record before it, as the judge reads it",
+    refine?.knownBefore?.some(l => l.includes("Draft client deck")) && refine.knownBefore[0].startsWith("The person: Aarav"));
+ok("a case's regexes and database check come through as readable text",
+    typeof refine?.expect?.db === "string" && refine.expect.db.includes("lockedIn") && refine.expect.plans[1].windows[1].re === "/^(gym|workout)/i");
+
+res = await call("/admin/eval/runs/run_x", { method: "PATCH", headers: auth, body: JSON.stringify({ note: 42 }) });
+ok("a run note must be text", res.status === 400, `got ${res.status}`);
+
+res = await call("/admin/eval/runs/run_x", { method: "PATCH", headers: auth, body: JSON.stringify({ note: "x".repeat(201) }) });
+ok("a run note stays short", res.status === 400, `got ${res.status}`);
+
 server.close();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
