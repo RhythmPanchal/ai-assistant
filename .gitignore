@@ -1,8 +1,10 @@
 node_modules/
 scratch/
-docs/
+docs/*
+!docs/prs/
 .env
 Rasmalai_MVP
 TriggerScheduler
 Sanity.txt
 CLAUDE.md
+.claude/worktrees/
