@@ -4,9 +4,8 @@ import { sendMessage, editMessage } from "../../tools/telegram/sendMessage.js";
 import { resolveAddress } from "../../identity/userManager.js";
 import { runWithUserContext } from "../../identity/userContext.js";
 
-const BOT_URL = "https://web.telegram.org/k/#@TskMgrRhythmBot";
-
 function htmlPage(success, appName) {
+  const botUrl = process.env.TELEGRAM_BOT_URL;
   const icon  = success ? "🎉" : "❌";
   const title = success ? "Connected!" : "Connection Failed";
   const body  = success
@@ -56,15 +55,17 @@ function htmlPage(success, appName) {
     a:hover { background: #1d4ed8; }
     .redirect { margin-top: 16px; font-size: 12px; color: #52525b; }
   </style>
-  <meta http-equiv="refresh" content="4;url=${BOT_URL}" />
+  ${botUrl ? `<meta http-equiv="refresh" content="4;url=${botUrl}" />` : ""}
 </head>
 <body>
   <div class="card">
     <div class="icon">${icon}</div>
     <h1>${title}</h1>
     <p>${body}</p>
-    <a href="${BOT_URL}">Open Rasmalai</a>
-    <p class="redirect">Redirecting automatically in 4 seconds…</p>
+    ${botUrl
+      ? `<a href="${botUrl}">Open Rasmalai</a>
+    <p class="redirect">Redirecting automatically in 4 seconds…</p>`
+      : `<p class="redirect">You can close this page and return to Telegram.</p>`}
   </div>
 </body>
 </html>`;

@@ -96,6 +96,32 @@ test("getAccessToken only ever hands back a token from an ACTIVE row", async () 
     assert.ok(/findOne\(\{ userId, appName, status: "ACTIVE" \}\)/.test(src));
 });
 
+test("the page after connecting returns people to this environment's bot", async () => {
+    const { callbackOauth } = await import("../connectors/oauth/callbackHandler.js");
+    // No code or state, so the page is the failure one and no database is used.
+    const page = async () => {
+        let html;
+        await callbackOauth(undefined, undefined, { status: () => ({ send: (body) => { html = body; } }) });
+        return html;
+    };
+    const before = process.env.TELEGRAM_BOT_URL;
+    try {
+        const url = "https://web.telegram.org/k/#@some_bot";
+        process.env.TELEGRAM_BOT_URL = url;
+        const linked = await page();
+        assert.ok(linked.includes(`content="4;url=${url}"`), "redirects to the bot");
+        assert.ok(linked.includes(`href="${url}"`), "the button opens the bot");
+
+        delete process.env.TELEGRAM_BOT_URL;
+        const plain = await page();
+        assert.ok(!/http-equiv="refresh"|<a |undefined/.test(plain), "no link rather than a wrong one");
+        assert.match(plain, /return to Telegram/);
+    } finally {
+        if (before === undefined) delete process.env.TELEGRAM_BOT_URL;
+        else process.env.TELEGRAM_BOT_URL = before;
+    }
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
     try {
