@@ -19,8 +19,11 @@ const DEFAULT_MAX_TOKENS = 8192;
  *   - assistant content is a block list, so text and tool calls travel together
  */
 export class AnthropicProvider extends BaseLLMProvider {
-    /** @param {Object} [client] stand-in for the SDK, for tests. */
-    constructor({ model, apiKey, timeoutMs, maxTokens, client } = {}) {
+    /**
+     * @param {Object} [thinking] sent as is; left out, the model's default applies.
+     * @param {Object} [client]   stand-in for the SDK, for tests.
+     */
+    constructor({ model, apiKey, timeoutMs, maxTokens, thinking, client } = {}) {
         super();
         if (!model) throw new Error("AnthropicProvider requires a model id");
         // Thrown here rather than at the first request, so ProviderManager
@@ -30,6 +33,7 @@ export class AnthropicProvider extends BaseLLMProvider {
         this._name = "Anthropic";
         this._model = model;
         this._maxTokens = maxTokens || DEFAULT_MAX_TOKENS;
+        this._thinking = thinking;
 
         // maxRetries 0 because ProviderManager owns retry and backoff. Left at
         // the SDK default of 2 the two layers multiply: 3 attempts become 9.
@@ -110,6 +114,7 @@ export class AnthropicProvider extends BaseLLMProvider {
 
         const body = { model: this._model, max_tokens: this._maxTokens, messages: history };
         if (system) body.system = system;
+        if (this._thinking) body.thinking = this._thinking;
         if (tools?.length) {
             body.tools = tools.map((t) => ({
                 name: t.name,

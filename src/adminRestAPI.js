@@ -6,6 +6,7 @@ import { USER_IDENTITY } from "./tools/mongo/schema/userIdentitySchema.js";
 import { CHAT_HISTORY } from "./tools/mongo/schema/chatHistorySchema.js";
 import { runWithUserContext } from "./identity/userContext.js";
 import { runAgent, FLOW_OVERLAYS } from "./agent/agent.js";
+import { startReaction } from "./agent/reaction.js";
 import { buildSystemInstruction, SECTION_ORDER } from "./agent/instruction.js";
 import { SKILLS } from "./agent/skills/index.js";
 import { toolRegistry } from "./agent/tools/ToolRegistry.js";
@@ -142,6 +143,7 @@ router.get("/admin/users", async (req, res) => {
 router.post("/admin/chat", async (req, res) => {
     const userId = Number(req.body?.userId);
     const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const stream = req.body?.stream === true;
 
     if (!Number.isInteger(userId)) {
         return res.status(400).json({ error: "userId must be an integer." });
@@ -150,22 +152,46 @@ router.post("/admin/chat", async (req, res) => {
         return res.status(400).json({ error: "message is required." });
     }
 
+    // A reaction can still arrive after a failed turn has closed the stream, and
+    // writing to an ended response is an uncaught error.
+    const sendLine = (line) => {
+        if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`);
+    };
+
     try {
         const db = await getDB();
         const user = await db.collection(USERS).findOne({ userId });
         if (!user) return res.status(404).json({ error: `No user with userId ${userId}.` });
 
-        const { text, metrics } = await runSerially(userId, () =>
-            runWithUserContext(
-                { userId, channel: ADMIN_CHANNEL, address: null },
-                () => runAgent(userId, message, ADMIN_SOURCE)
-            )
-        );
+        if (stream) {
+            res.set({
+                "Content-Type": "application/x-ndjson",
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            });
+            res.flushHeaders();
+        }
 
-        res.json({ userId, reply: text, metrics: metrics ?? null });
+        const { text, metrics, reaction } = await runSerially(userId, () => {
+            const started = startReaction(message, stream
+                ? (emoji) => sendLine({ type: "reaction", emoji })
+                : undefined);
+            return runWithUserContext(
+                { userId, channel: ADMIN_CHANNEL, address: null },
+                () => runAgent(userId, message, ADMIN_SOURCE, null, { reaction: started })
+            );
+        });
+
+        const answer = { userId, reply: text, metrics: metrics ?? null, reaction };
+        if (!stream) return res.json(answer);
+        sendLine({ type: "reply", ...answer });
+        res.end();
     } catch (err) {
         console.error("[admin] /admin/chat failed:", err);
-        res.status(500).json({ error: String(err.message || err) });
+        const error = String(err.message || err);
+        if (!res.headersSent) return res.status(500).json({ error });
+        sendLine({ type: "error", error });
+        res.end();
     }
 });
 
@@ -383,6 +409,7 @@ router.get("/admin/users/:userId/history", async (req, res) => {
                     result: msg.result ?? null,
                     durationMs: msg.durationMs ?? null,
                     timestamp: msg.timestamp ?? null,
+                    reaction: msg.reaction ?? null,
                 })),
             })),
         });

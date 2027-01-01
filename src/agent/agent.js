@@ -303,7 +303,11 @@ function withTimeout(promise, ms, toolName) {
     ]);
 }
 
-export async function runAgent(userId, userInstruction, source = "telegram", taskOverride = null) {
+/**
+ * @param {Object} [opts.reaction] handle from startReaction, for a turn a person
+ *        started. Jobs pass none, so their turns are never reacted to.
+ */
+export async function runAgent(userId, userInstruction, source = "telegram", taskOverride = null, { reaction } = {}) {
     const meter = startTurn(userId, source);
 
     try {
@@ -600,6 +604,11 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         // persists, and must therefore come after.
         const metrics = meter.summary("ok");
         conversation.setMetrics(metrics);
+
+        const shownReaction = await reaction?.finish({ silent: LLMresponse.trim() === NO_REPLY })
+            .catch((err) => console.warn("[runAgent] reaction failed:", err.message)) ?? null;
+        if (shownReaction) conversation.setReaction(shownReaction);
+
         await createRecord(CHAT_HISTORY, conversation.build());
 
         if (trace) {
@@ -612,7 +621,7 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         }
 
         await meter.finish("ok");
-        return { text: LLMresponse, metrics };
+        return { text: LLMresponse, metrics, reaction: shownReaction };
     } catch (error) {
         console.error("❌ Error in runAgent:", error);
         // Record the partial turn too — a turn that died at call 7 of a quota

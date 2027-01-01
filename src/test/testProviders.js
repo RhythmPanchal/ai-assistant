@@ -8,7 +8,7 @@ import { GeminiProvider, FOREIGN_CALL_SIGNATURE } from "../agent/llm/GeminiProvi
 import { OpenAICompatibleProvider } from "../agent/llm/OpenAICompatibleProvider.js";
 import { AnthropicProvider } from "../agent/llm/AnthropicProvider.js";
 import { classifyQuotaError } from "../agent/llm/usageMeter.js";
-import { ProviderManager } from "../agent/llm/createProvider.js";
+import { ProviderManager, createProvider } from "../agent/llm/createProvider.js";
 
 const realFetch = global.fetch;
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
@@ -190,7 +190,7 @@ const ANTHROPIC_REPLY = {
 };
 
 /** @returns {[AnthropicProvider, {body: object}]} */
-function stubAnthropic(reply = ANTHROPIC_REPLY) {
+function stubAnthropic(reply = ANTHROPIC_REPLY, options = {}) {
     const seen = {};
     const client = {
         messages: {
@@ -201,7 +201,7 @@ function stubAnthropic(reply = ANTHROPIC_REPLY) {
             },
         },
     };
-    return [new AnthropicProvider({ model: "claude-haiku-4-5", client }), seen];
+    return [new AnthropicProvider({ model: "claude-haiku-4-5", client, ...options }), seen];
 }
 
 // Two calls in one assistant turn, each answered separately — the shape the
@@ -275,6 +275,27 @@ test("maps tool parameters onto input_schema, and always sends max_tokens", asyn
     assert.ok(!("parameters" in seen.body.tools[0]), "parameters is the OpenAI spelling");
     // Not optional on this API — a request without it is rejected.
     assert.ok(seen.body.max_tokens > 0);
+});
+
+test("leaves thinking out of the request unless it is asked for", async () => {
+    const plain = { model: "claude-haiku-4-5", max_tokens: 8192, messages: [{ role: "user", content: "hi" }] };
+
+    const [standard, sent] = stubAnthropic();
+    await standard.chat([{ role: "user", content: "hi" }]);
+    assert.deepStrictEqual(sent.body, plain);
+
+    const [quick, asked] = stubAnthropic(ANTHROPIC_REPLY, { thinking: { type: "disabled" }, maxTokens: 16 });
+    await quick.chat([{ role: "user", content: "hi" }]);
+    assert.deepStrictEqual(asked.body, { ...plain, max_tokens: 16, thinking: { type: "disabled" } });
+});
+
+test("createProvider hands its options to the Anthropic provider", async () => {
+    const seen = {};
+    const client = { messages: { create: async (body) => { seen.body = body; return ANTHROPIC_REPLY; } } };
+    const p = createProvider("anthropic", "k", "claude-haiku-5-5", { client, thinking: { type: "disabled" } });
+    await p.chat([{ role: "user", content: "hi" }]);
+    assert.strictEqual(seen.body.model, "claude-haiku-5-5");
+    assert.deepStrictEqual(seen.body.thinking, { type: "disabled" });
 });
 
 test("counts cached tokens inside input, not beside it", async () => {

@@ -107,6 +107,11 @@ export const agentConfig = {
 
         defaultTask: "conversation",
 
+        // The emoji put on a user's message while its answer is written. One
+        // request and no fallback chain: a missed reaction costs nothing, and the
+        // free-tier quota behind the leader belongs to the answers.
+        reaction: { ...an(M.CLAUDE_HAIKU), timeoutMs: 4000, maxTokens: 16 },
+
         // Used only when a chain entry supplies no model override.
         models: {
             anthropic: process.env.CLAUDE_MODEL || M.CLAUDE_HAIKU,

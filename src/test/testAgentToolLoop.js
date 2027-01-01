@@ -16,6 +16,7 @@ import { ObjectId } from "mongodb";
 process.env.MONGODB_DB_NAME = "Rasmalai-eval";
 
 const { runAgent, WORK_DONE_REPLY } = await import("../agent/agent.js");
+const { NO_REPLY } = await import("../agent/instruction.js");
 const { ProviderManager } = await import("../agent/llm/createProvider.js");
 const { LLMResponse, ToolCall } = await import("../agent/llm/BaseLLMProvider.js");
 const { ToolResult } = await import("../agent/tools/BaseTool.js");
@@ -56,8 +57,8 @@ function stubTools(handler) {
     return calls;
 }
 
-const turn = (text = "how much did i spend today") =>
-    runWithUserContext({ userId: USER, channel: "test" }, () => runAgent(USER, text, "telegram"));
+const turn = (text = "how much did i spend today", options) =>
+    runWithUserContext({ userId: USER, channel: "test" }, () => runAgent(USER, text, "telegram", null, options));
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -130,6 +131,44 @@ test("argument key order does not disguise a repeat", async () => {
     const calls = stubTools(ok);
     await turn("spent 30 on a coke");
     assert.strictEqual(countOf(calls, "createRecord"), 1);
+});
+
+// ── reactions ─────────────────────────────────────────────────────────────
+const lastTurn = () => db.collection("chatHistory").find({ userId: USER }).sort({ createdAt: -1 }).limit(1).next();
+
+test("a shown reaction is saved on the user message, and never reaches the model", async () => {
+    const shown = { emoji: "🎉", at: new Date() };
+    const asked = [];
+    scriptModel([say("Well done!")]);
+    const { reaction } = await turn("finished the report!", { reaction: { finish: async (o) => { asked.push(o); return shown; } } });
+    assert.deepStrictEqual(reaction, shown);
+    assert.deepStrictEqual(asked, [{ silent: false }]);
+
+    const { messages } = await lastTurn();
+    assert.deepStrictEqual(messages.find(m => m.role === "user").reaction, shown);
+    assert.ok(messages.every(m => m.role === "user" || !("reaction" in m)));
+
+    const wire = scriptModel([say("ok")]);
+    await turn("what's next");
+    assert.ok(wire[0].some(m => m.content === "finished the report!"), "the earlier turn is replayed");
+    assert.ok(wire[0].every(m => !("reaction" in m)));
+});
+
+test("a silent turn says so to the reaction, including an empty answer", async () => {
+    for (const answer of [` ${NO_REPLY}\n`, ""]) {
+        const asked = [];
+        scriptModel([say(answer)]);
+        await turn("ok", { reaction: { finish: async (o) => { asked.push(o); return null; } } });
+        assert.deepStrictEqual(asked, [{ silent: true }]);
+        assert.ok((await lastTurn()).messages.every(m => !("reaction" in m)), "nothing shown, nothing saved");
+    }
+});
+
+test("a reaction that fails costs the reaction, not the turn", async () => {
+    scriptModel([say("Logged.")]);
+    const { text, reaction } = await turn("spent 30", { reaction: { finish: async () => { throw new Error("boom"); } } });
+    assert.strictEqual(text, "Logged.");
+    assert.strictEqual(reaction, null);
 });
 
 let pass = 0;
