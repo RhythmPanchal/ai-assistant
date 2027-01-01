@@ -1,9 +1,10 @@
 import { execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { resolveTaskChain } from "../agent/llm/createProvider.js";
 import { toolRegistry } from "../agent/tools/ToolRegistry.js";
 import { hashFiles, sha } from "./util.js";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 /** The code a run measures. The console shows the same hashes for the code running now. */
 export function codeVersions() {

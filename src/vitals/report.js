@@ -2,6 +2,7 @@
 // Read-only. Defaults to last calendar month (IST), compared with the month before it.
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { flags } from "../eval/util.js";
 import { spread, mean } from "../eval/stats.js";
 
@@ -194,7 +195,7 @@ const [now, prev] = await Promise.all([collect(db, p), collect(db, before)]);
 const v = vitals(now);
 const pv = vitals(prev);
 
-const dir = new URL("../../docs/vitals", import.meta.url).pathname;
+const dir = fileURLToPath(new URL("../../docs/vitals", import.meta.url));
 mkdirSync(dir, { recursive: true });
 const file = `${dir}/vitals_${p.from}_${p.to}`;
 writeFileSync(`${file}.md`, render(p, v, pv));
