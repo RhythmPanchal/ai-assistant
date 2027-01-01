@@ -1,0 +1,34 @@
+EMOJI PICKER EVAL: baseline
+Run with: node src/test/eval/evalReactions.js --repeat 3
+
+2027-01-02. Live model calls; no database, no Telegram.
+Messages: src/test/eval/reactionSamples.js. The output below is unedited apart
+from the progress dots.
+
+EMOJI PICKER EVAL: anthropic:claude-haiku-5-5, 46 messages x 3
+
+Run 1
+  ok    expected emoji 24/24 (at least 20)
+  ok    chosen none 12/12 (at least 11)
+  ok    party or laughing emoji on sad, crying or hugging: 0 (must be 0)
+  ok    hand-overs given a thumbs up 10/10 (at least 9)
+  ok    median time 600ms (under 2000ms)
+  failed picks 0, cost $0.000059 per message
+
+Run 2
+  ok    expected emoji 24/24 (at least 20)
+  ok    chosen none 12/12 (at least 11)
+  ok    party or laughing emoji on sad, crying or hugging: 0 (must be 0)
+  ok    hand-overs given a thumbs up 10/10 (at least 9)
+  ok    median time 576ms (under 2000ms)
+  failed picks 0, cost $0.000059 per message
+
+Run 3
+  ok    expected emoji 24/24 (at least 20)
+  ok    chosen none 12/12 (at least 11)
+  ok    party or laughing emoji on sad, crying or hugging: 0 (must be 0)
+  ok    hand-overs given a thumbs up 10/10 (at least 9)
+  ok    median time 599ms (under 2000ms)
+  failed picks 0, cost $0.000059 per message
+
+3/3 runs met every limit
