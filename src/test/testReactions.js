@@ -229,6 +229,27 @@ test("AC5 the request is small: no thinking, no tools, no history, 1,000 charact
     assert.ok(all("pick")[1].text.isWellFormed());
 });
 
+test("onResult tells a chosen none from a failure, once per pick, and cannot break the pick", async () => {
+    const cases = [
+        ["love", "picked", HEART],
+        ["none", "none", null],
+        ["banana", "failed", null],
+        [json({}, 500), "failed", null],
+    ];
+    for (const [said, outcome, emoji] of cases) {
+        picker = () => said;
+        const seen = [];
+        const got = await pickReaction("hello", { onResult: (r) => seen.push(r) });
+        assert.strictEqual(got?.emoji ?? null, emoji, outcome);
+        assert.deepStrictEqual(seen.map(r => r.outcome), [outcome]);
+        assert.strictEqual(typeof seen[0].reason, outcome === "failed" ? "string" : "object");
+        assert.ok(Number.isFinite(seen[0].latencyMs));
+    }
+    picker = () => "love";
+    const got = await pickReaction("hello", { onResult: () => { throw new Error("boom"); } });
+    assert.strictEqual(got.emoji, HEART);
+});
+
 // ── Telegram ──────────────────────────────────────────────────────────────
 
 test("AC7 AC8 AC21 the emoji is on that message before the reply, and stored on it", async () => {
