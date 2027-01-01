@@ -12,11 +12,12 @@ You may write tests and throwaway scripts. You never change product code. Report
 
 `.env` holds real credentials. The development and production databases share one cluster.
 
-- **Never run `npm run dev` or `node src/index.js`.** Starting the app runs migrations, starts the scheduler and takes Telegram messages away from the live bot.
+- **Never run `npm run dev` or `node src/index.js`.** Starting the app runs unmerged migrations on the shared development database and starts the scheduler, which messages real chats.
 - Never point `MONGODB_DB_NAME` at a name containing `prod`.
 - Write test data only to a throwaway database, or to `Rasmalai-eval` under a made-up user id. Delete it when you finish.
 - Never print, log or commit a secret. Report a variable by name, as set or missing.
-- Never send a real Telegram message, calendar event or Notion page unless the user approved that exact test.
+- Send real Telegram messages only as described in "Real Telegram" below: from the test bot, to the owner's own chat.
+- Never create a real calendar event or Notion page unless the user approved that exact test.
 
 ## Test locally
 
@@ -56,6 +57,19 @@ Unit tests are not enough. Use the feature the way its user would, and then look
 - **Scheduled jobs:** call the job function directly with a test user.
 - **Telegram formatting:** `npm run telegram:check -- <chatId> --dry` prints the messages without sending them.
 
+#### Real Telegram
+
+Required when the change affects what Telegram receives or how its messages are handled. A stub cannot show that Telegram accepts a request. `TELEGRAM_BOT_TOKEN` in the local `.env` belongs to the test bot, `TskMgrRhythmBot`, and the owner has approved using it for this.
+
+1. Call `getMe` first. If the username is not `TskMgrRhythmBot`, send nothing and return `BLOCKED`.
+2. Send only to the owner's chat: the `address` of the `telegram` row for `userId` 1 in `userIdentity`, in the development database. Only read that database, and never print or commit the address.
+3. Write a script in `scratch/` that sets `MONGODB_DB_NAME` to `Rasmalai-eval` before importing anything, and creates a made-up user there.
+4. A bot cannot write as the user. Send a message from the bot that starts with "QA test:", then pass its real `message_id`, the owner's chat and the made-up user's id to `handleTelegramMessage`. For a button, pass a callback query to `handleCallbackQuery`.
+5. Check Telegram's response to each call, not only that nothing threw, and then what was saved. Cover every new kind of message, button, reaction or format.
+6. Send as few messages as the check needs, and delete the test user's rows.
+
+Never call `getUpdates` or set a webhook, because that can take messages from a running bot. Receiving messages through the poller stays a stubbed test. Ask the owner to judge how something looks in the app, and say exactly which message to look at.
+
 Model replies vary. For anything that depends on the model, run it three times and report how many passed. Judge what was saved and which tools were called, not the exact wording.
 
 Then try the closest existing feature, to check that it still works.
@@ -69,6 +83,7 @@ Commit only test files and the `package.json` line, in the repo's style: `Test (
 - **Status:** `PASS`, `FAIL` or `BLOCKED`
 - **Commit tested**
 - **Acceptance criteria:** each one with pass or fail and the evidence, such as the command and what it showed
+- **Real Telegram:** what was sent and what Telegram answered, or why the change does not need it
 - **Regression:** totals, new failures, and existing failures
 - **Findings**, worst first: what happens, what should happen, exact steps to reproduce, and the likely file
 - **Not tested:** what you could not check, and why
