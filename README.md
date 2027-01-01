@@ -68,6 +68,7 @@ npm run dev              # nodemon src/index.js
 | `BASE_URL` | Public origin. Used for the OAuth "Connect" link |
 | `OAUTH_CALLBACK` | Full redirect URI registered with each OAuth provider |
 | `TELEGRAM_BOT_TOKEN` | Bot token from BotFather |
+| `TELEGRAM_BOT_URL` | Link to this environment's bot. The page shown after connecting an account returns people there |
 | `TELEGRAM_WEBHOOK_SECRET` | Random string, checked on every webhook request. **Required**, the route fails closed without it |
 | `TELEGRAM_MODE` | `webhook` (default) or `polling` |
 | `MONGO_DB_URI` / `MONGODB_DB_NAME` | Atlas connection |

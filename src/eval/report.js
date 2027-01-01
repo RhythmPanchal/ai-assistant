@@ -1,7 +1,7 @@
 // npm run eval:report -- <runId> [--baseline <runId>]
 import "dotenv/config";
 import { writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { evalDb } from "./fixtures.js";
 import { JUDGE, RUBRIC_VERSION } from "./judge.js";
 import { BINARY, caseRows, overall, SCORES } from "./score.js";
@@ -241,7 +241,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     process.env.MONGODB_DB_NAME = args.get("db", "Rasmalai-eval");
     const [runId] = args.positional;
     if (!runId) { console.error("usage: npm run eval:report -- <runId> [--baseline <runId>]"); process.exit(1); }
-    const dir = new URL("../../docs/eval-reports", import.meta.url).pathname;
+    const dir = fileURLToPath(new URL("../../docs/eval-reports", import.meta.url));
     console.log(await writeReport(runId, args.get("baseline"), dir));
     process.exit(0);
 }

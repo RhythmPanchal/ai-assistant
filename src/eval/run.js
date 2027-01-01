@@ -3,6 +3,7 @@
 import "./clock.js";
 import "dotenv/config";
 import { createWriteStream, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { format } from "node:util";
 import { atTime, RealDate } from "./clock.js";
 import { flags, pool } from "./util.js";
@@ -11,7 +12,7 @@ import { knownBefore } from "./context.js";
 const args = flags();
 process.env.MONGODB_DB_NAME = args.get("db", "Rasmalai-eval");
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REPORT_DIR = `${ROOT}docs/eval-reports`;
 
 const [{ ensureIndexes }, { runAgent }, { runWithUserContext }, { openFlow }, { goodNightFlow }, { goodMorningJob }, { composeNightOpener },
