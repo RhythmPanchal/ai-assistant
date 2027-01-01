@@ -1,5 +1,6 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import turnReviewKnowledge from "../../knowledge/turnReviewKnowledge.js";
 import { critiqueDay } from "../../agent/critique/critiqueDay.js";
 import { verifyWrites, renderVerificationBlock, findingsFromChecks } from "../../agent/critique/verifyWrites.js";
@@ -32,7 +33,7 @@ export const CRITIQUE_HOUR = 13;
 // artifact that a session reads, not history that accumulates in the tree.
 const DEFAULT_DIR = "scratch/critique";
 
-const repoRoot = () => path.resolve(new URL("../../../", import.meta.url).pathname);
+const repoRoot = () => fileURLToPath(new URL("../../../", import.meta.url));
 
 export function reportDir() {
     const configured = process.env.CRITIQUE_REPORT_DIR || DEFAULT_DIR;

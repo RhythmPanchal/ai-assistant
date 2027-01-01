@@ -396,7 +396,7 @@ test("runAgent extends idle flows, builds overlays from the active ones, and pas
     const src = read("src/agent/agent.js");
     assert.match(src, /const activeFlows = flowsForTurn\(openFlows\)/);
     assert.match(src, /extendFlow\(f\._id/);
-    assert.match(src, /buildFlowOverlay\(f, \{ userId, timeZone, profile: userProfile \}\)/);
+    assert.match(src, /buildFlowOverlay\(f, \{ userId, timeZone, dayStartHour, profile: userProfile \}\)/);
     assert.match(src, /withFlowTools\(toolRegistry\.getToolDeclarations\(\), activeFlows\)/);
 });
 

@@ -8,6 +8,7 @@
 import "dotenv/config";
 import assert from "node:assert";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 
 const tests = [];
@@ -77,7 +78,7 @@ test("the default hour reviews a day that is actually finished", () => {
 test("reports land in a gitignored directory", () => {
     // A generated file per night inside a tracked path would leave git status
     // dirty every morning, against this project's start-clean rule.
-    const root = path.resolve(new URL("../../", import.meta.url).pathname);
+    const root = fileURLToPath(new URL("../../", import.meta.url));
     const rel = path.relative(root, reportDir());
     const ignored = readFileSync(path.join(root, ".gitignore"), "utf8")
         .split("\n").map(l => l.trim()).filter(Boolean);

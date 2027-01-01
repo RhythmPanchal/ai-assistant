@@ -18,7 +18,7 @@ const { pickLogDate } = await import("../tools/mongo/operation/logDate.js");
 const { normalizeMealItems, buildMeal, addMeal, replaceMeal } = await import("../tools/mongo/operation/dietLog.js");
 const { getDB, ensureIndexes } = await import("../tools/mongo/mongoClient.js");
 const { openFlow } = await import("../scheduler/flows/activeFlowsRepo.js");
-const { localDateOf } = await import("../tools/mongo/dateUtils.js");
+const { personalDayOf } = await import("../tools/mongo/dateUtils.js");
 
 const USER = 900003;
 const tests = [];
@@ -215,7 +215,7 @@ test("correcting a meal that was never logged points at addMeal", async () => {
 test("inside an open night routine, a meal sent with tomorrow's date files under LOG DATE", async () => {
     await cleanup();
     await openFlow({ userId: USER, flowType: "goodNight", ttlMinutes: 10 });
-    const logDate = localDateOf(new Date());
+    const logDate = personalDayOf(new Date());
     const tomorrow = new Date(new Date(`${logDate}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
     const r = await addMeal(USER, { mealType: "Dinner", items: [food("biryani", 700)], date: tomorrow });
     assert.strictEqual(r.date, logDate);
