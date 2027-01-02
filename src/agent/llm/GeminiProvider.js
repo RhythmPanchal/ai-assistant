@@ -102,7 +102,9 @@ export class GeminiProvider extends BaseLLMProvider {
 
         const signal = AbortSignal.timeout(this._timeoutMs);
         const config = { systemInstruction, abortSignal: signal };
-        if (tools?.length) config.tools = [{ functionDeclarations: tools }];
+        // Copies, because the SDK rewrites the schemas it is given ("object" becomes
+        // "OBJECT") and Claude refuses the next step of the turn with a 400.
+        if (tools?.length) config.tools = [{ functionDeclarations: tools.map((t) => ({ ...t })) }];
 
         const chatSession = this._client.chats.create({ model: this._model, config, history });
 

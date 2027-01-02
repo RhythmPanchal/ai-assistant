@@ -521,9 +521,9 @@ const geminiChunk = (parts, extra = {}, usageMetadata) => ({
     candidates: [{ content: { role: "model", parts }, ...extra }], modelVersion: "gemini-x", responseId: "r1", ...(usageMetadata && { usageMetadata }),
 });
 /** One Gemini answer from a stubbed stream. */
-function gemini(events, { end, timeoutMs } = {}) {
+function gemini(events, { end, timeoutMs, tools = TOOLS } = {}) {
     global.fetch = async (_url, { signal }) => streamResponse(events, { signal, end });
-    return new GeminiProvider({ apiKey: "test", model: "test-model", timeoutMs }).chat(TURN, TOOLS);
+    return new GeminiProvider({ apiKey: "test", model: "test-model", timeoutMs }).chat(TURN, tools);
 }
 
 test("Gemini: chunks join into one answer, signatures and usage included", async () => {
@@ -541,6 +541,22 @@ test("Gemini: chunks join into one answer, signatures and usage included", async
     const text = await gemini([geminiChunk([{ text: "hmm", thought: true }, { text: "Hel" }]), geminiChunk([{ text: "lo" }], { finishReason: "STOP" })]);
     assert.strictEqual(text.text, "Hello");
     assert.ok(Number.isInteger(text.details.ttftMs));
+});
+
+test("after a Gemini step, Claude gets the tools and the call as they were", async () => {
+    const shared = [{ name: "createRecord", description: "insert", parameters: { type: "object", properties: { amount: { type: "number" } } } }];
+    const before = structuredClone(shared);
+    const [claude, seen] = stubAnthropic();
+    await claude.chat(PARALLEL, shared);
+    const { tools } = seen.body;
+
+    const step = await gemini([geminiChunk([{ functionCall: { id: "call_68", name: "createRecord", args: { amount: 20 } } }], { finishReason: "STOP" })], { tools: shared });
+    assert.deepStrictEqual(shared, before, "the shared list is not rewritten");
+
+    await claude.chat([...TURN, { role: "assistant", content: step.text, toolCalls: step.toolCalls }, { role: "tool_result", toolCallId: "call_68", toolName: "createRecord", content: "ok" }], shared);
+    assert.deepStrictEqual(seen.body.tools, tools);
+    const [call, result] = seen.body.messages.slice(-2).map((m) => m.content[0]);
+    assert.deepStrictEqual([call.id, call.input, result.tool_use_id], ["call_68", { amount: 20 }, "call_68"]);
 });
 
 test("Gemini: a stream that breaks off is a failure, a blocked prompt is an empty answer", async () => {
