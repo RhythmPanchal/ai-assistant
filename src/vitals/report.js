@@ -36,7 +36,7 @@ function readTurn(doc) {
     return {
         userId: doc.userId, source: doc.source, task: m.task ?? "unknown", day: istDay(doc.messages?.[0]?.timestamp),
         durationMs: m.durationMs, llmMs: m.llmMs, toolMs: m.toolMs, steps: m.steps, calls: m.calls,
-        tokens: m.tokens ?? {}, listUsd: m.cost?.listUsd ?? null, billedUsd: m.cost?.billedUsd ?? 0,
+        tokens: m.tokens ?? {}, listUsd: m.cost?.listUsd ?? null, cachePriced: m.cost?.cachePriced, billedUsd: m.cost?.billedUsd ?? 0,
         models: m.models ?? [], attempts: m.attempts ?? [], reply, tools, metered: Boolean(doc.llmConversationMetadata),
     };
 }
@@ -95,6 +95,7 @@ function vitals({ turns, usage }) {
         tokensPerTurn: {
             input: mean(metered.map(t => t.tokens.input)), output: mean(metered.map(t => t.tokens.output)),
             reasoning: mean(metered.map(t => t.tokens.reasoning)), cached: mean(metered.map(t => t.tokens.cached)),
+            cacheWrite: mean(metered.map(t => t.tokens.cacheWrite ?? 0)),
         },
         cacheHitRate: input ? sum(metered, t => t.tokens.cached) / input : null,
         cost: {
@@ -102,6 +103,7 @@ function vitals({ turns, usage }) {
             perTurn: mean(metered.map(t => t.listUsd)),
             perUserPerDay: users.size && days.size ? sum(metered, t => t.listUsd) / users.size / days.size : null,
             unpricedTurns: metered.filter(t => t.listUsd === null).length,
+            cacheUnpricedTurns: metered.filter(t => t.cachePriced === false).length,
         },
         reliability: {
             fallbackRate: metered.length ? metered.filter(t => t.attempts.some(a => !a.ok)).length / metered.length : null,
@@ -158,9 +160,10 @@ function render(p, v, prev) {
     }
     L.push("", `Steps per turn ${v.stepsPerTurn?.toFixed(1) ?? "–"} · model calls per turn ${v.callsPerTurn?.toFixed(1) ?? "–"}`);
     L.push("", "## Tokens and cost", "",
-        `Per turn: input ${n0(v.tokensPerTurn.input)}${delta(v.tokensPerTurn.input, prev.tokensPerTurn.input, n0)} · output ${n0(v.tokensPerTurn.output)} · reasoning ${n0(v.tokensPerTurn.reasoning)} · cached ${n0(v.tokensPerTurn.cached)}`,
+        `Per turn: input ${n0(v.tokensPerTurn.input)}${delta(v.tokensPerTurn.input, prev.tokensPerTurn.input, n0)} · output ${n0(v.tokensPerTurn.output)} · reasoning ${n0(v.tokensPerTurn.reasoning)} · cached ${n0(v.tokensPerTurn.cached)} · cache writes ${n0(v.tokensPerTurn.cacheWrite)}`,
         `Cache hit rate ${pct(v.cacheHitRate)}${delta(v.cacheHitRate, prev.cacheHitRate, pct)}`,
         `List cost ${usd(v.cost.listUsd, 2)}${delta(v.cost.listUsd, prev.cost.listUsd, x => usd(x, 2))} · billed ${usd(v.cost.billedUsd, 2)} · per turn ${usd(v.cost.perTurn)} · per user per day ${usd(v.cost.perUserPerDay)} · unpriced turns ${v.cost.unpricedTurns}`);
+    if (v.cost.cacheUnpricedTurns) L.push(`${v.cost.cacheUnpricedTurns} turns had cached tokens with no published cache price, charged at the full input rate`);
     const r = v.reliability;
     const pr = prev.reliability ?? {};
     L.push("", "## Reliability", "",

@@ -21,13 +21,14 @@ export class ToolCall {
  * inside completion — so each reconciles its own dialect and callers never
  * have to know which one answered.
  *
- * `cached` is a subset of `input`, not an addition to it.
+ * `cached` (read from cache) and `cacheWrite` (written to it) are both subsets
+ * of `input`, not additions to it.
  * `billedUsd` is what the provider says it charged; null when it does not say.
  */
 export function makeUsage({
-    input = 0, output = 0, reasoning = 0, cached = 0, total = null, billedUsd = null,
+    input = 0, output = 0, reasoning = 0, cached = 0, cacheWrite = 0, total = null, billedUsd = null,
 } = {}) {
-    return { input, output, reasoning, cached, total: total ?? input + output, billedUsd };
+    return { input, output, reasoning, cached, cacheWrite, total: total ?? input + output, billedUsd };
 }
 
 export class LLMResponse {

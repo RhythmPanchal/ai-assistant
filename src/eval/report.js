@@ -81,9 +81,11 @@ export async function summarise(runId) {
             tokensPerTurn: {
                 input: mean(turns.map(t => t.metrics.tokens?.input)), output: mean(turns.map(t => t.metrics.tokens?.output)),
                 reasoning: mean(turns.map(t => t.metrics.tokens?.reasoning)), cached: mean(turns.map(t => t.metrics.tokens?.cached)),
+                cacheWrite: mean(turns.map(t => t.metrics.tokens?.cacheWrite ?? 0)),
             },
             cacheHitRate: input ? cached / input : null,
             costPerTurn: mean(turns.map(t => t.metrics.cost?.listUsd)),
+            cacheUnpricedTurns: turns.filter(t => t.metrics.cost?.cachePriced === false).length,
             toolCalls: calls.length,
             toolFailureRate: calls.length ? calls.filter(c => c.ok === false).length / calls.length : null,
             perTool: Object.fromEntries(Object.entries(perTool).map(([n, t]) => [n, { calls: t.calls, failed: t.failed, p95: spread(t.durations).p95 }])),
@@ -178,7 +180,8 @@ export function render(cand, cmp) {
     for (const [name, s] of [["turn latency", v.latency], ["LLM time", v.llm], ["tool time", v.tools]]) {
         L.push(`| ${name} | ${ms(s.avg)} | ${ms(s.p50)} | ${ms(s.p95)} | ${ms(s.p99)} |`);
     }
-    L.push("", `Turns ${v.turns} · steps/turn ${num(v.stepsPerTurn, 1)} · tokens/turn in ${num(v.tokensPerTurn.input, 0)} / out ${num(v.tokensPerTurn.output, 0)} / reasoning ${num(v.tokensPerTurn.reasoning, 0)} / cached ${num(v.tokensPerTurn.cached, 0)} · cache hit ${pct(v.cacheHitRate)} · cost/turn ${usd(v.costPerTurn)}`);
+    L.push("", `Turns ${v.turns} · steps/turn ${num(v.stepsPerTurn, 1)} · tokens/turn in ${num(v.tokensPerTurn.input, 0)} / out ${num(v.tokensPerTurn.output, 0)} / reasoning ${num(v.tokensPerTurn.reasoning, 0)} / cached ${num(v.tokensPerTurn.cached, 0)} / cache writes ${num(v.tokensPerTurn.cacheWrite, 0)} · cache hit ${pct(v.cacheHitRate)} · cost/turn ${usd(v.costPerTurn)}`);
+    if (v.cacheUnpricedTurns) L.push(`${v.cacheUnpricedTurns} turns had cached tokens with no published cache price, charged at the full input rate`);
     L.push(`Tool calls ${v.toolCalls} · tool failure rate ${pct(v.toolFailureRate)} · model fallbacks in ${v.fallbackRepeats.length} repeats · errors ${v.errors}`);
     L.push("", "| tool | calls | failed | p95 |", "|---|---|---|---|");
     for (const [n, t] of Object.entries(v.perTool).sort((a, b) => b[1].calls - a[1].calls)) L.push(`| ${n} | ${t.calls} | ${t.failed} | ${ms(t.p95)} |`);

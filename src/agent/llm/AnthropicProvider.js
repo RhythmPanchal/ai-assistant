@@ -171,8 +171,8 @@ function asText(content) {
  *
  * input_tokens EXCLUDES both cache figures here, where every other provider's
  * prompt count is the whole prompt. They are added back so `input` means the
- * same thing across providers and `cached` stays a subset of it rather than an
- * addition to it. Haiku 4.5 runs without thinking, so there is no reasoning
+ * same thing across providers and both stay subsets of it rather than
+ * additions to it. Haiku 4.5 runs without thinking, so there is no reasoning
  * count to reconcile.
  */
 function readUsage(res) {
@@ -180,9 +180,11 @@ function readUsage(res) {
     if (!u) return null;
 
     const cached = u.cache_read_input_tokens || 0;
+    const cacheWrite = u.cache_creation_input_tokens || 0;
     return makeUsage({
-        input: (u.input_tokens || 0) + cached + (u.cache_creation_input_tokens || 0),
+        input: (u.input_tokens || 0) + cached + cacheWrite,
         output: u.output_tokens || 0,
         cached,
+        cacheWrite,
     });
 }

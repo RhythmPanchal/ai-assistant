@@ -11,6 +11,7 @@ import { readTurn } from "../eval/turns.js";
 // The judge module reaches the eval database on use, not on import; a placeholder lets it load offline.
 process.env.MONGO_DB_URI ??= "mongodb://127.0.0.1:1/offline";
 const { judgeInput, checkGrade, gradeSchema } = await import("../eval/judge.js");
+const { render } = await import("../eval/report.js");
 
 let passed = 0;
 const test = async (name, fn) => {
@@ -43,6 +44,17 @@ await test("paired bootstrap is seeded and calls direction", () => {
     assert.deepStrictEqual(bootstrap([0.1, 0.2, 0.15, 0.05, 0.1]).ci, up.ci);
     assert.strictEqual(bootstrap([0.2, -0.2, 0.1, -0.1, 0]).verdict, "no detectable change");
     assert.strictEqual(bootstrap([-0.3, -0.2, -0.25]).verdict, "regressed");
+});
+
+await test("the report names cache writes, and unpriced cached tokens only when there are some", () => {
+    const report = (cacheUnpricedTurns) => render({
+        run: { _id: "r", label: "l", caseCount: 0, settings: { repeats: 1 }, fingerprint: {} }, judged: false, cases: [], tags: [], flaky: [], cost: {},
+        overall: { score: 1, bySuite: {}, rates: {} },
+        vitals: { latency: {}, llm: {}, tools: {}, perTool: {}, fallbackRepeats: [], tokensPerTurn: { cached: 900, cacheWrite: 70 }, cacheUnpricedTurns },
+    });
+    assert.match(report(0), /cached 900 \/ cache writes 70/);
+    assert.ok(!report(0).includes("no published cache price"));
+    assert.match(report(3), /^3 turns had cached tokens with no published cache price, charged at the full input rate$/m);
 });
 
 const det = (tool = true, db = true, behaviour = { pass: true, silentOk: true, problems: [] }) =>

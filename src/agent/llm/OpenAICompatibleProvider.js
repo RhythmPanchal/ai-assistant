@@ -130,6 +130,7 @@ function readUsage(data) {
         output: u.completion_tokens || 0,
         reasoning: u.completion_tokens_details?.reasoning_tokens || 0,
         cached: u.prompt_tokens_details?.cached_tokens || 0,
+        cacheWrite: u.prompt_tokens_details?.cache_write_tokens || 0,
         total: u.total_tokens ?? null,
         billedUsd: typeof u.cost === "number" ? u.cost : null,
     });

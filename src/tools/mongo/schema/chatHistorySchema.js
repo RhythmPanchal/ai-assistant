@@ -118,7 +118,9 @@ const chatHistorySchema = {
         },
 
         // reasoning is billed as output but never shown, so a model that starts
-        // thinking harder is otherwise an untraceable cost rise.
+        // thinking harder is otherwise an untraceable cost rise. cached (read
+        // from cache) and cacheWrite (written to it) are both parts of input;
+        // cacheWrite is absent on older rows, which wrote nothing.
         tokens: {
           bsonType: "object",
           properties: {
@@ -126,18 +128,22 @@ const chatHistorySchema = {
             output: { bsonType: ["int", "long"] },
             reasoning: { bsonType: ["int", "long"] },
             cached: { bsonType: ["int", "long"] },
+            cacheWrite: { bsonType: ["int", "long"] },
             total: { bsonType: ["int", "long"] }
           }
         },
 
         // billed is what was charged (0 on a free tier); list is what the same
         // turn would cost at published prices, which stays meaningful anyway.
+        // cachePriced false: some cached tokens had no published cache price
+        // and are in listUsd at the full input rate.
         cost: {
           bsonType: "object",
           properties: {
             billedUsd: { bsonType: ["double", "int"] },
             listUsd: { bsonType: ["double", "int", "null"] },
-            priced: { bsonType: "bool" }
+            priced: { bsonType: "bool" },
+            cachePriced: { bsonType: "bool" }
           }
         },
 
@@ -155,8 +161,10 @@ const chatHistorySchema = {
               output: { bsonType: ["int", "long"] },
               reasoning: { bsonType: ["int", "long"] },
               cached: { bsonType: ["int", "long"] },
+              cacheWrite: { bsonType: ["int", "long"] },
               billedUsd: { bsonType: ["double", "int"] },
               listUsd: { bsonType: ["double", "int", "null"] },
+              cachePriced: { bsonType: "bool" },
               errorKind: { bsonType: ["string", "null"] }
             }
           }

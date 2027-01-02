@@ -305,6 +305,7 @@ test("counts cached tokens inside input, not beside it", async () => {
     // provider, so they are added back to keep `cached` a subset of `input`.
     assert.strictEqual(res.usage.input, 125);
     assert.strictEqual(res.usage.cached, 20);
+    assert.strictEqual(res.usage.cacheWrite, 5);
     assert.strictEqual(res.usage.output, 10);
     assert.ok(res.usage.cached <= res.usage.input);
 });

@@ -47,6 +47,7 @@ function sumMetrics(turns) {
         tokens: {
             input: add(m => m.tokens?.input), output: add(m => m.tokens?.output),
             reasoning: add(m => m.tokens?.reasoning), cached: add(m => m.tokens?.cached),
+            cacheWrite: add(m => m.tokens?.cacheWrite),
         },
         costUsd: add(m => m.cost?.listUsd),
         models: [...new Set(ms.flatMap(m => m.models ?? []))],
@@ -180,7 +181,7 @@ async function main() {
             status: stored.length === jobs.length && stored.every(d => !d.error) ? "complete" : "partial",
             totals: {
                 agentCostUsd: add(d => d.metrics.costUsd), judgeCostUsd: 0, durationMs: add(d => d.durationMs),
-                tokens: { input: add(d => d.metrics.tokens.input), output: add(d => d.metrics.tokens.output), cached: add(d => d.metrics.tokens.cached) },
+                tokens: { input: add(d => d.metrics.tokens.input), output: add(d => d.metrics.tokens.output), cached: add(d => d.metrics.tokens.cached), cacheWrite: add(d => d.metrics.tokens.cacheWrite) },
             },
         },
     });
