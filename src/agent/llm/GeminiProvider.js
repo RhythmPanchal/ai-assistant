@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { GoogleGenAI } from "@google/genai";
-import { BaseLLMProvider, LLMResponse, ToolCall, makeUsage, startTimer } from "./BaseLLMProvider.js";
+import { BaseLLMProvider, LLMResponse, ToolCall, isConnectionError, makeUsage, startTimer } from "./BaseLLMProvider.js";
 
 /**
  * The signature sent on a replayed function call that has no real one.
@@ -120,7 +120,8 @@ export class GeminiProvider extends BaseLLMProvider {
         } catch (err) {
             details.errorCode = signal.aborted ? "timeout"
                 : err.status ? String(err.status)
-                : stream ? "stream_cut" : null;
+                : stream ? "stream_cut"
+                : isConnectionError(err) ? "connection" : null;
             throw err;
         }
 

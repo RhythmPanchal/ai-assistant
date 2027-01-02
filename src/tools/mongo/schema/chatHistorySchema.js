@@ -175,6 +175,8 @@ const chatHistorySchema = {
               cachePriced: { bsonType: "bool" },
               errorKind: { bsonType: ["string", "null"] },
               // See makeDetails in BaseLLMProvider. Absent on older rows.
+              // errorCode: an HTTP status, the provider's error type, timeout,
+              // connection, stream_cut, refusal or cut_off_tool_call.
               ttftMs: { bsonType: ["int", "long", "null"] },
               firstOutputMs: { bsonType: ["int", "long", "null"] },
               stopReason: { bsonType: ["string", "null"] },

@@ -38,8 +38,8 @@ export function makeUsage({
  * `ttftMs` is the wait for anything at all, thinking included; `firstOutputMs`
  * the wait for visible text or a tool call. `stopReason` is the provider's own
  * word. `errorCode` is an HTTP status, the provider's error type, or one of
- * timeout, stream_cut, refusal, cut_off_tool_call — never the error text, which
- * can hold what the user wrote.
+ * timeout, connection (failed before any response), stream_cut, refusal,
+ * cut_off_tool_call — never the error text, which can hold what the user wrote.
  */
 export function makeDetails({
     ttftMs = null, firstOutputMs = null, stopReason = null,
@@ -52,6 +52,9 @@ const CUT_OFF = ["max_tokens", "model_context_window_exceeded", "MAX_TOKENS", "l
 
 /** Did the model stop because it ran out of room, in any provider's words? */
 export const wasCutOff = (stopReason) => CUT_OFF.includes(stopReason);
+
+/** Did Node's fetch fail before any response: refused, reset, or the name not found? */
+export const isConnectionError = (err) => err instanceof TypeError && err.message === "fetch failed";
 
 /**
  * A stopwatch for one request, in whole milliseconds. performance.now() because

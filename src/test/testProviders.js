@@ -3,6 +3,7 @@
  * Offline — global fetch is stubbed, no API keys or DB needed.
  */
 import assert from "node:assert";
+import net from "node:net";
 import Anthropic from "@anthropic-ai/sdk";
 import { agentConfig } from "../config/agent.config.js";
 import { estimateCost } from "../config/pricing.js";
@@ -504,6 +505,29 @@ test("Anthropic: a stream that breaks off is a failure, never half an answer", a
             assert.strictEqual(e.details.requestId, "req_1", name);
             return true;
         }, name);
+    }
+});
+
+test("the limit holds and a lost connection is named, before any response, on every provider", async () => {
+    const timeoutMs = 200;
+    for (const [code, onSocket] of [["timeout", () => {}], ["connection", (s) => s.destroy()]]) {
+        const sockets = [];
+        const server = net.createServer((s) => { sockets.push(s.on("error", () => {})); onSocket(s); });
+        await new Promise((r) => server.listen(0, "127.0.0.1", r));
+        const baseURL = `http://127.0.0.1:${server.address().port}`;
+        global.fetch = (url, init) => realFetch(String(url).replace("https://generativelanguage.googleapis.com", baseURL), init);
+
+        for (const p of [
+            new AnthropicProvider({ model: "m", timeoutMs, client: new Anthropic({ apiKey: "k", baseURL, maxRetries: 0 }) }),
+            new GeminiProvider({ model: "m", apiKey: "k", timeoutMs }),
+            new OpenAICompatibleProvider({ name: "T", model: "m", baseURL, timeoutMs }),
+        ]) {
+            const startedAt = performance.now();
+            await assert.rejects(() => p.chat(TURN, TOOLS), (e) => { assert.strictEqual(e.details.errorCode, code, `${p.name}: ${e.message}`); return true; });
+            assert.ok(performance.now() - startedAt < 1500, `${p.name} ended late`);
+        }
+        sockets.forEach((s) => s.destroy());
+        server.close();
     }
 });
 

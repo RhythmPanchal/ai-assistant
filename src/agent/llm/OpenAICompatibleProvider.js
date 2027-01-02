@@ -1,4 +1,4 @@
-import { BaseLLMProvider, LLMResponse, ToolCall, makeUsage } from "./BaseLLMProvider.js";
+import { BaseLLMProvider, LLMResponse, ToolCall, isConnectionError, makeUsage } from "./BaseLLMProvider.js";
 
 const DEFAULT_TIMEOUT_MS = 60000;
 
@@ -95,6 +95,7 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
             if (res.ok) data = await res.json();
         } catch (err) {
             if (signal.aborted) details.errorCode = "timeout";
+            else if (isConnectionError(err)) details.errorCode = "connection";
             throw err;
         }
 

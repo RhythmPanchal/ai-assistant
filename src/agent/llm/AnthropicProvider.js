@@ -222,7 +222,9 @@ function readEvent(event, details, elapsed) {
 function errorCode(err, { timedOut, started }) {
     if (timedOut || err instanceof Anthropic.APIConnectionTimeoutError) return "timeout";
     if (err?.status) return String(err.status);
-    return err?.type ?? (started ? "stream_cut" : null);
+    if (err?.type) return err.type;
+    if (started) return "stream_cut";
+    return err instanceof Anthropic.APIConnectionError ? "connection" : null;
 }
 
 const textBlock = (text) => ({ type: "text", text: String(text) });
