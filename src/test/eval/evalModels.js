@@ -17,7 +17,7 @@
 import "dotenv/config";
 import fs from "fs";
 import { createProvider } from "../../agent/llm/createProvider.js";
-import { buildSystemInstruction, buildTurnContext } from "../../agent/instruction.js";
+import { buildSystemInstruction } from "../../agent/instruction.js";
 import toolRegistry from "../../agent/tools/definitions/index.js";
 import { SCENARIOS } from "./scenarios.js";
 
@@ -40,13 +40,13 @@ const tools = toolRegistry.getToolDeclarations();
 // --order lets a section arrangement be compared rather than assumed.
 const orderArg = process.argv.find((a) => a.startsWith("--order="));
 const ORDER = orderArg ? orderArg.split("=")[1].split(",") : undefined;
-const systemInstruction = buildSystemInstruction([], { order: ORDER });
+const systemInstruction = buildSystemInstruction({}, { order: ORDER });
 
 async function runScenario(providerName, model, scenario) {
     const started = Date.now();
     const messages = [
         { role: "system", content: systemInstruction },
-        { role: "user", content: scenario.query, context: buildTurnContext() },
+        { role: "user", content: scenario.query },
     ];
     const trace = [];
     let text = null, error = null, steps = 0;

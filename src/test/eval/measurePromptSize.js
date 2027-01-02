@@ -6,7 +6,7 @@
  * multi-step tool loop at all. Offline. ~4 chars/token, adequate for planning.
  */
 import "dotenv/config";
-import { buildSystemInstruction, buildTurnContext } from "../../agent/instruction.js";
+import { buildSystemInstruction } from "../../agent/instruction.js";
 import toolRegistry from "../../agent/tools/definitions/index.js";
 import goodNightFlow from "../../agent/flows/goodNightFlow.js";
 import goodMorningFlow from "../../agent/flows/goodMorningFlow.js";
@@ -19,10 +19,9 @@ const byTool = decls
     .map((d) => ({ name: d.name, t: tok(JSON.stringify(d)) }))
     .sort((a, b) => b.t - a.t);
 
-const clock = tok(buildTurnContext());
-const base = tok(buildSystemInstruction([])) + clock;
-const night = tok(buildSystemInstruction([goodNightFlow.instruction])) + clock;
-const morning = tok(buildSystemInstruction([goodMorningFlow.instruction])) + clock;
+const base = tok(buildSystemInstruction());
+const night = tok(buildSystemInstruction({ fixed: [goodNightFlow.instruction] }));
+const morning = tok(buildSystemInstruction({ fixed: [goodMorningFlow.instruction] }));
 const allTools = byTool.reduce((n, x) => n + x.t, 0);
 
 console.log("\n1. WHERE THE TOKENS ARE  (per request, before history)\n");

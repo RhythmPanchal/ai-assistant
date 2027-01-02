@@ -135,33 +135,29 @@ test("argument key order does not disguise a repeat", async () => {
 });
 
 // ── the clock ─────────────────────────────────────────────────────────────
-test("the clock rides beside the newest message, and is never saved or replayed", async () => {
+test("the clock closes the system text, and is never saved or replayed", async () => {
     const wire = scriptModel([callTool("fetchRecord", { collection: "expenseRegister", filters: {} }, "c1"), say("nothing yet")]);
     stubTools(() => new ToolResult(true, "Fetched 0 records", []));
     await turn("what about the clock");
 
     const system = wire[0].filter(m => m.role === "system");
-    assert.ok(system.length >= 2 && !/Their day: \d/.test(JSON.stringify(system)), "no clock in the system text");
-    const newest = wire[0].at(-1);
-    assert.strictEqual(newest.content, "what about the clock");
-    assert.match(newest.context, /RIGHT NOW/);
+    assert.match(system.at(-1).content, /^=+\nRIGHT NOW\n=+\nTheir day: \d/);
+    assert.ok(!/Their day: \d|Clock:/.test(JSON.stringify(system.slice(0, -1))), "no clock in what is cached");
+    assert.deepStrictEqual(wire[0].at(-1), { role: "user", content: "what about the clock" });
     assert.deepStrictEqual(wire[1].slice(0, wire[0].length), wire[0], "step 2 only adds to step 1");
 
-    assert.ok(!JSON.stringify((await lastTurn()).messages).includes("turn_context"));
+    assert.ok(!JSON.stringify((await lastTurn()).messages).includes("RIGHT NOW"));
     const next = scriptModel([say("ok")]);
     await turn("and now");
-    assert.strictEqual(next[0].filter(m => m.context).length, 1, "only the newest message has a clock");
+    assert.ok(!JSON.stringify(next[0].filter(m => m.role !== "system")).includes("RIGHT NOW"));
 });
 
-test("a trace keeps the clock and leaves every system message out", () => {
-    const messages = [
-        { role: "system", content: "shared" }, { role: "system", content: "personal" },
-        { role: "user", content: "hi", context: "clock" },
-    ];
+test("a trace leaves every system message out", () => {
+    const messages = [{ role: "system", content: "shared" }, { role: "system", content: "clock" }, { role: "user", content: "hi" }];
     const trace = new TraceBuilder({ conversationId: "c", userId: USER }).startStep(1, [], messages);
     messages.push({ role: "assistant", content: "ok" });
     trace.startStep(2, [], messages);
-    assert.deepStrictEqual(trace.steps.map(s => s.request.map(m => [m.role, m.context])), [[["user", "clock"]], [["assistant", null]]]);
+    assert.deepStrictEqual(trace.steps.map(s => s.request.map(m => [m.role, m.content])), [[["user", "hi"]], [["assistant", "ok"]]]);
 });
 
 // ── reactions ─────────────────────────────────────────────────────────────

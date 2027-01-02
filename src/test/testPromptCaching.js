@@ -103,68 +103,79 @@ const systemOf = (r) => r.body.system.map(b => b.text);
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-test("a step reads all of the step before it, and the next turn reads everything up to the last one", async () => {
-    await turn(ASHA, "what did i spend", [call(spent, spent), say("₹30")]);
-    await turn(ASHA, "and yesterday?", [call(spent), say("₹40")]);
-    await turn(ASHA, "thanks");
+test("a step reads all of the step before it, and the next turn reads everything before the clock", async () => {
+    await atTime("2026-12-02T16:10:00+05:30", () => turn(ASHA, "what did i spend", [call(spent, spent), say("₹30")]));
+    await atTime("2026-12-02T16:12:00+05:30", () => turn(ASHA, "and yesterday?", [call(spent), say("₹40")]));
+    await atTime("2026-12-02T16:14:00+05:30", () => turn(ASHA, "thanks"));
     const [a1, a2, b1, b2, c1] = requests;
 
     assert.strictEqual(a1.read, 0);
     assert.strictEqual(a2.readBlocks, a1.blocks.length, "step 2 reads the whole of step 1");
-    assert.strictEqual(b1.readBlocks, b1.body.tools.length + 2, "turn 2 reads the tools, the rules and the profile");
+    assert.strictEqual(b1.readBlocks, b1.body.tools.length + 1, "turn 2 reads the tools, the rules and the profile");
     assert.strictEqual(b2.readBlocks, b1.blocks.length);
-    assert.strictEqual(c1.readBlocks, b1.body.tools.length + 2 + 2, "turn 3 also reads the first exchange");
-    assert.deepStrictEqual([a1, a2, b1, b2, c1].map(r => r.marked.length), [3, 3, 4, 4, 4]);
+    assert.strictEqual(c1.readBlocks, b1.readBlocks, "history comes after the clock, so it is never read by the next turn");
+    assert.deepStrictEqual([a1, a2, b1, b2, c1].map(r => r.marked.length), [3, 3, 3, 3, 3]);
 });
 
-test("another person reads the tools and the rules, which say nothing about anybody", async () => {
+test("another person reads the tools, and nothing about anybody else", async () => {
     await turn(ASHA, "hi");
     await turn(VIKRAM, "hi");
     const [a, v] = requests;
-    assert.strictEqual(v.readBlocks, v.body.tools.length + 1);
-    assert.strictEqual(systemOf(a)[0], systemOf(v)[0]);
-    assert.ok(systemOf(a)[1].includes("Asha paints") && systemOf(v)[1].includes("Vikram rows"));
-    assert.ok(!/Asha|Vikram|20\d\d-\d\d-\d\dT0|Clock:/.test(systemOf(a)[0].replace(/"[^"]*"/g, "")));
+    assert.strictEqual(v.readBlocks, v.body.tools.length);
+    assert.deepStrictEqual(a.body.tools, v.body.tools);
+    assert.ok(systemOf(a)[0].includes("Asha paints") && systemOf(v)[0].includes("Vikram rows"));
+    assert.ok(!JSON.stringify(v.body).includes("Asha"));
 });
 
-test("somebody with no profile and no history still gets an answer and the shared cache", async () => {
+test("somebody with no profile and no history still gets an answer and the shared tools", async () => {
     await turn(ASHA, "hi");
     const { text } = await turn(STRANGER, "hi");
     assert.strictEqual(text, "ok");
-    assert.strictEqual(requests[1].readBlocks, requests[1].body.tools.length + 1);
+    assert.strictEqual(requests[1].readBlocks, requests[1].body.tools.length);
 });
 
-test("crossing midnight keeps the cache and their day, and moves only the clock", async () => {
-    await atTime("2026-12-02T23:50:00+05:30", () => turn(ASHA, "late snack"));
+test("all through their day, midnight included, everything before the clock stays", async () => {
+    await atTime("2026-12-02T16:23:00+05:30", () => turn(ASHA, "late snack"));
+    await atTime("2026-12-03T00:01:00+05:30", () => turn(ASHA, "hm"));
     await atTime("2026-12-03T00:30:00+05:30", () => turn(ASHA, "log it for today"));
-    const [before, after] = requests;
-    assert.deepStrictEqual(after.body.system, before.body.system);
-    const [clock, words] = after.body.messages.at(-1).content;
-    assert.match(clock.text, /Their day: 2026-12-02/);
-    assert.match(clock.text, /Clock: +2026-12-03 00:3/);
-    assert.strictEqual(words.text, "log it for today");
+    await atTime("2026-12-03T03:59:00+05:30", () => turn(ASHA, "still up"));
+    const [before, , after] = requests;
+    const stable = before.body.tools.length + 1;
+    for (const r of requests.slice(1)) {
+        assert.deepStrictEqual(r.blocks.slice(0, stable), before.blocks.slice(0, stable));
+        assert.strictEqual(r.readBlocks, stable);
+    }
+    const clock = systemOf(after).at(-1);
+    assert.match(clock, /^\n\n=+\nRIGHT NOW\n=+\nTheir day: 2026-12-02/);
+    assert.match(clock, /Clock: +2026-12-03 00:3/);
+    assert.deepStrictEqual(after.body.messages.at(-1).content.map(b => b.text), ["log it for today"]);
 });
 
-test("a routine closes the system text, and the rules and profile are still read", async () => {
+test("a routine's instructions are read back when its live data has changed", async () => {
     await turn(ASHA, "hi");
     await openFlow({ userId: ASHA, flowType: "goodNight", ttlMinutes: 60 });
     await turn(ASHA, "had dal for dinner", [call(spent), say("noted")]);
+    await db.collection("activeFlows").updateOne({ userId: ASHA }, { $set: { scratchpad: { unrelatedReplies: 1 } } });
     await turn(ASHA, "and a walk");
     const [, night, , next] = requests;
     assert.strictEqual(night.body.system.length, 3);
-    assert.match(systemOf(night)[2], /^=+\nACTIVE ROUTINE/);
-    assert.strictEqual(night.readBlocks, night.body.tools.length + 2);
-    assert.strictEqual(next.readBlocks, next.body.tools.length + 3 + 2, "the routine's live data did not change, so history is read too");
+    assert.match(systemOf(night)[1], /^\n\n=+\nACTIVE ROUTINE/);
+    assert.match(systemOf(night)[2], /^\n\n=+\nRIGHT NOW\n[^]*FLOW STATE/);
+    assert.strictEqual(night.readBlocks, night.body.tools.length + 1);
+    assert.deepStrictEqual(next.body.system.slice(0, 2), night.body.system.slice(0, 2));
+    assert.match(systemOf(next)[2], /unrelatedReplies so far: 1/);
+    assert.strictEqual(next.readBlocks, next.body.tools.length + 2);
+    assert.deepStrictEqual(next.marked.slice(0, 3), [-1, 0, 1].map(i => next.body.tools.length + i));
     assert.ok(requests.every(r => r.marked.length <= 4));
 });
 
-test("the first message of a day names the old day after the profile, never in the cached parts", async () => {
+test("the first message of a day names the old day after the rules, which are still read", async () => {
     await atTime("2026-12-01T20:00:00+05:30", () => turn(ASHA, "buy milk"));
     await atTime("2026-12-02T10:00:00+05:30", () => turn(ASHA, "morning"));
     const system = systemOf(requests[1]);
     assert.strictEqual(system.length, 3);
-    assert.match(system[2], /2026-12-01/);
-    assert.strictEqual(requests[1].readBlocks, requests[1].body.tools.length + 2);
+    assert.match(system[1], /IS OLD — from 2026-12-01/);
+    assert.strictEqual(requests[1].readBlocks, requests[1].body.tools.length + 1);
 });
 
 test("a skill loaded mid-turn is usable in the same reply, and later steps read it back", async () => {
@@ -172,17 +183,17 @@ test("a skill loaded mid-turn is usable in the same reply, and later steps read 
     const [one, two, three] = requests;
     assert.ok(two.body.tools.length > one.body.tools.length);
     assert.strictEqual(systemOf(two)[0], systemOf(one)[0]);
-    assert.ok(systemOf(two).at(-1).length > systemOf(one).at(-1).length);
+    assert.ok(systemOf(two)[1].startsWith(systemOf(one)[1]) && systemOf(two)[1].length > systemOf(one)[1].length);
     assert.strictEqual(three.readBlocks, two.blocks.length);
 });
 
-test("twenty steps of parallel calls stay within four marks, each step reading the last", async () => {
+test("twenty steps of parallel calls add no marks, each step reading the last", async () => {
     await turn(ASHA, "hi");
     requests = [];
     await turn(ASHA, "do a lot", Array.from({ length: 20 }, (_, i) => call(...Array.from({ length: 1 + (i % 4) }, (_, n) => ["fetchRecord", { collection: "expenseRegister", filters: { i, n } }]))));
     assert.strictEqual(requests.length, 20);
     requests.forEach((r, i) => {
-        assert.strictEqual(r.marked.length, 4);
+        assert.strictEqual(r.marked.length, 3);
         if (i) assert.strictEqual(r.readBlocks, requests[i - 1].blocks.length, `step ${i + 1}`);
     });
 });
@@ -190,7 +201,7 @@ test("twenty steps of parallel calls stay within four marks, each step reading t
 test("only the person's words are saved, with what was read and written", async () => {
     await turn(ASHA, "what did i spend", [call(spent), say("₹30")]);
     const doc = await lastTurn(ASHA);
-    assert.ok(!JSON.stringify(doc.messages).includes("turn_context"));
+    assert.ok(!JSON.stringify(doc.messages).includes("RIGHT NOW"));
     assert.strictEqual(doc.messages[0].content, "what did i spend");
     const { tokens, attempts, cost } = doc.llmConversationMetadata;
     assert.strictEqual(tokens.cached, requests[1].read);
@@ -207,8 +218,8 @@ test("when Claude breaks off inside a write, nothing runs and Gemini gets the sa
     assert.strictEqual(text, "from gemini");
     assert.deepStrictEqual(ran, []);
     const [claude, { gemini }] = requests;
-    assert.strictEqual(gemini.systemInstruction.parts.map(p => p.text).join(""), systemOf(claude).join("\n\n"));
-    assert.deepStrictEqual(gemini.contents.at(-1).parts.map(p => p.text), claude.body.messages.at(-1).content.map(b => b.text));
+    assert.strictEqual(gemini.systemInstruction.parts.map(p => p.text).join(""), systemOf(claude).join(""));
+    assert.deepStrictEqual(gemini.contents.at(-1).parts, [{ text: "auto 200" }]);
     const { attempts } = (await lastTurn(ASHA)).llmConversationMetadata;
     assert.deepStrictEqual(attempts.map(a => [a.provider, a.ok, a.errorCode]), [["anthropic", false, "stream_cut"], ["gemini", true, null]]);
 });

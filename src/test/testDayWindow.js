@@ -15,7 +15,7 @@ import assert from "node:assert";
 
 const { personalDayRange, personalDayRangeOf, personalDayOf, localHourOf, localDayRange, dayScope, DAY_START_HOUR, IST_TIMEZONE } =
     await import("../tools/mongo/dateUtils.js");
-const { buildSystemInstruction, buildSystemParts, buildTurnContext } = await import("../agent/instruction.js");
+const { buildSystemInstruction, buildSystemParts } = await import("../agent/instruction.js");
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -106,21 +106,21 @@ test("localHourOf reads the hour in the given zone, h23", () => {
 
 // -------------------------------------------------- saying the history is old --
 test("no carriedFrom → no block at all", () => {
-    const out = buildSystemInstruction([], { carriedFrom: null });
+    const out = buildSystemInstruction({}, { carriedFrom: null });
     assert.ok(!/IS OLD/.test(out), "a normal turn must not carry the stale-history block");
 });
 
-test("carriedFrom → a block naming the day, placed last", () => {
-    const out = buildSystemInstruction([], { carriedFrom: "2026-09-18" });
-    assert.match(out, /THE CONVERSATION BELOW IS OLD — from 2026-09-18, not today/);
-    // Last, because it describes the messages replayed after the instruction.
-    // Anything appended below it would sit between the warning and what it warns about.
-    assert.ok(out.trimEnd().endsWith("Today starts with the message at the very end."),
-        "the block must be the final thing before the replayed history");
+test("carriedFrom → a block naming the day, placed after the rules", () => {
+    const [rules, old, now] = buildSystemParts({}, { carriedFrom: "2026-09-18" });
+    assert.match(old, /^=+\nTHE CONVERSATION BELOW IS OLD — from 2026-09-18, not today/);
+    // It describes the messages replayed after the instruction, so nothing but
+    // the clock sits between the two.
+    assert.ok(old.endsWith("Today starts with the message at the very end."));
+    assert.ok(!/IS OLD/.test(rules + now));
 });
 
 test("the block forbids the four things that go wrong", () => {
-    const out = buildSystemInstruction([], { carriedFrom: "2026-09-16 to 2026-09-18" });
+    const out = buildSystemInstruction({}, { carriedFrom: "2026-09-16 to 2026-09-18" });
     assert.match(out, /2026-09-16 to 2026-09-18/);
     assert.match(out, /Do not answer anything asked in it/);
     assert.match(out, /do not treat what it describes as happening now/);
@@ -129,8 +129,8 @@ test("the block forbids the four things that go wrong", () => {
 });
 
 test("a routine overlay still lands after it, and neither is lost", () => {
-    const out = buildSystemInstruction(["OVERLAY BODY"], { carriedFrom: "2026-09-18" });
-    assert.match(out, /IS OLD/);
+    const out = buildSystemInstruction({ fixed: ["OVERLAY BODY"], live: ["OVERLAY DATA"] }, { carriedFrom: "2026-09-18" });
+    assert.match(out, /IS OLD[^]*OVERLAY DATA$/);
     assert.match(out, /OVERLAY BODY/);
 });
 
@@ -213,14 +213,25 @@ test("dayStartHour 0 is honoured, not treated as absent", () => {
  * that is the date that has just begun, and the prompt told the model in as many
  * words to resolve "today" against it.
  */
-const nowBlockAt = (now, opts = {}) => buildTurnContext({ now, ...opts });
+const nowBlockAt = (now, opts = {}) => buildSystemInstruction({}, { order: ["now"], now, ...opts });
 
-test("the clock is only in the turn context, so a second later the system text is the same", () => {
-    const at = (now) => buildSystemParts(["OVERLAY"], { now, carriedFrom: "2026-09-18" });
-    assert.deepStrictEqual(at(ist("2026-02-11T15:30:00")), at(ist("2026-02-11T15:30:01")));
-    assert.ok(!/Clock:|Their day:/.test(at(new Date()).join()));
-    assert.notStrictEqual(nowBlockAt(ist("2026-02-11T15:30:00")), nowBlockAt(ist("2026-02-11T15:30:01")));
-    assert.match(nowBlockAt(new Date()), /^<turn_context>\n[^]*RIGHT NOW[^]*\n<\/turn_context>$/);
+test("nothing before the clock ever changes with the time, and the clock is the person's own", () => {
+    const routine = { fixed: ["ROUTINE"], live: ["STATE"] };
+    const same = { profile: "PROFILE", recent: "RECENT", carriedFrom: "2026-11-30" };
+    for (const timeZone of ["Asia/Kolkata", "Asia/Kathmandu", "UTC", "America/New_York"]) {
+        const seen = new Set();
+        for (let i = 0; i < 2 * 24 * 60; i += 5) {
+            const now = new Date(Date.UTC(2026, 11, 1, 0, i));
+            const parts = buildSystemParts(routine, { ...same, timeZone, now });
+            const last = parts.pop();
+            seen.add(parts.join());
+            const clock = now.toLocaleString("sv-SE", { timeZone });
+            assert.ok(/^=+\nRIGHT NOW\n/.test(last) && last.includes(`\nClock:     ${clock}  ${timeZone}\n`), `${clock} ${timeZone}\n${last}`);
+            assert.strictEqual(/past midnight/.test(last), Number(clock.slice(11, 13)) < 4, `${clock} ${timeZone}`);
+        }
+        assert.strictEqual(seen.size, 1, timeZone);
+        assert.ok(!/Clock:|Their day:/.test([...seen][0]));
+    }
 });
 
 test("before the rollover the prompt gives their day, not the calendar's", () => {
@@ -261,6 +272,8 @@ test("after the rollover the extra paragraph is gone", () => {
     assert.match(out, /Their day: 2026-02-11 \(Wednesday\)/);
     assert.ok(!/past midnight/i.test(out), "the midnight paragraph must not show at 15:30");
     assert.match(out, /Resolve "today", "tomorrow", "tonight", "next week" against their day/);
+    assert.match(nowBlockAt(ist("2026-02-12T03:59:59")), /past midnight/);
+    assert.ok(!/past midnight/.test(nowBlockAt(ist("2026-02-12T04:00:00"))), "their day starts at 04:00");
 });
 
 test("the zone comes from the caller, not from a constant in the prompt", () => {

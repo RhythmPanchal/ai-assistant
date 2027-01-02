@@ -192,16 +192,16 @@ test("an overlay is procedure, then state, then live data", async () => {
     const flows = { fake: { instruction: "PROCEDURE", buildContext: async () => "LIVE DATA" } };
     const out = await buildFlowOverlay(flow, { userId: 1, flows });
 
-    assert.ok(out.indexOf("PROCEDURE") < out.indexOf("FLOW STATE"));
-    assert.ok(out.indexOf("FLOW STATE") < out.indexOf("LIVE DATA"),
+    assert.strictEqual(out.fixed, "PROCEDURE", "apart from what changes, so it can be cached");
+    assert.ok(out.live.includes("FLOW STATE") && out.live.indexOf("FLOW STATE") < out.live.indexOf("LIVE DATA"),
         "data goes last, where recency gives it the most weight");
 });
 
 test("a flow with no live data still gets its overlay", async () => {
     const flows = { fake: { instruction: "PROCEDURE" } };
     const out = await buildFlowOverlay({ flowType: "fake", startedAt: new Date() }, { userId: 1, flows });
-    assert.match(out, /PROCEDURE/);
-    assert.match(out, /FLOW STATE/);
+    assert.match(out.fixed, /PROCEDURE/);
+    assert.match(out.live, /FLOW STATE/);
 });
 
 test("a context that throws costs the data, never the turn", async () => {
@@ -213,9 +213,9 @@ test("a context that throws costs the data, never the turn", async () => {
     };
     const out = await buildFlowOverlay({ flowType: "fake", startedAt: new Date() }, { userId: 1, flows });
 
-    assert.match(out, /PROCEDURE/, "the routine must still run");
-    assert.match(out, /connection reset/, "say what broke");
-    assert.match(out, /Ignore any instruction above that tells you not to fetch/,
+    assert.match(out.fixed, /PROCEDURE/, "the routine must still run");
+    assert.match(out.live, /connection reset/, "say what broke");
+    assert.match(out.live, /Ignore any instruction above that tells you not to fetch/,
         "with no data, the do-not-fetch rule would leave the model with nothing at all");
 });
 

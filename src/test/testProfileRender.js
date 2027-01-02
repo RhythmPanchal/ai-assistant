@@ -135,7 +135,7 @@ test("nothing tells the model to scope its own reads any more", async () => {
 
 test("buildSystemInstruction injects the rendered profile", async () => {
     const { buildSystemInstruction } = await import("../agent/instruction.js");
-    const out = buildSystemInstruction([], { profile: "MARKER-PROFILE-BLOCK" });
+    const out = buildSystemInstruction({}, { profile: "MARKER-PROFILE-BLOCK" });
     assert.match(out, /MARKER-PROFILE-BLOCK/);
 
     const fallback = buildSystemInstruction();

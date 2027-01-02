@@ -101,7 +101,7 @@ test("buildFlowOverlay hands the flow itself to buildContext", async () => {
     const flow = { flowType: "goodNight", startedAt: new Date(), scratchpad: { nothingToLog: ["work"] } };
     const overlay = await buildFlowOverlay(flow, { userId: 1, flows });
     assert.strictEqual(seen, flow);
-    assert.ok(overlay.includes("CTX"));
+    assert.ok(overlay.live.includes("CTX"));
 });
 
 let pass = 0;

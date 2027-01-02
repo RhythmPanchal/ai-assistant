@@ -51,16 +51,16 @@ test("formats tool_result as role:tool with tool_call_id", async () => {
     assert.strictEqual(sent.tool_choice, "auto");
 });
 
-// A turn as runAgent sends it: system parts, history, then the clock and the words.
+// A turn as runAgent sends it: system parts, the clock last, then history and the words.
 const TURN = [
-    { role: "system", content: "shared" },
-    { role: "system", content: "personal" },
+    { role: "system", content: "rules" },
+    { role: "system", content: "clock" },
     { role: "user", content: "hi" },
     { role: "assistant", content: "hello" },
-    { role: "user", content: "what's due today?", context: "<turn_context>clock</turn_context>" },
+    { role: "user", content: "what's due today?" },
 ];
 
-test("OpenAI-style: one system message, and the clock before the user's words", async () => {
+test("OpenAI-style: one system message, and the user's words alone", async () => {
     let sent;
     global.fetch = async (_url, opts) => {
         sent = JSON.parse(opts.body);
@@ -68,16 +68,15 @@ test("OpenAI-style: one system message, and the clock before the user's words", 
     };
     const p = new OpenAICompatibleProvider({ name: "T", model: "m", baseURL: "https://x/v1" });
     const { usage } = await p.chat(TURN, TOOLS);
-    assert.deepStrictEqual(sent.messages.map((m) => m.content),
-        ["shared\n\npersonal", "hi", "hello", "<turn_context>clock</turn_context>\n\nwhat's due today?"]);
+    assert.deepStrictEqual(sent.messages.map((m) => m.content), ["rules\n\nclock", "hi", "hello", "what's due today?"]);
     assert.deepStrictEqual([usage.input, usage.cached, usage.cacheWrite], [50, 30, 10]);
 });
 
-test("Gemini: one system text, and the clock as its own part", () => {
+test("Gemini: one system text, and the user's words alone", () => {
     const g = new GeminiProvider({ apiKey: "test", model: "test-model" });
     const { systemInstruction, latest } = g._split(TURN);
-    assert.strictEqual(systemInstruction, "shared\n\npersonal");
-    assert.deepStrictEqual(latest.parts, [{ text: "<turn_context>clock</turn_context>" }, { text: "what's due today?" }]);
+    assert.strictEqual(systemInstruction, "rules\n\nclock");
+    assert.deepStrictEqual(latest.parts, [{ text: "what's due today?" }]);
 });
 
 test("parses tool_calls back into ToolCall", async () => {
@@ -324,8 +323,9 @@ test("leaves thinking out of the request unless it is asked for", async () => {
     assert.deepStrictEqual(asked.body, { ...plain, max_tokens: 16, thinking: { type: "disabled" } });
 });
 
-/** Where the cache marks are: "s0" a system block, "m2.1" the second block of the third message. */
-const marks = ({ system = [], messages }) => [
+/** Where the cache marks are: "t0" a tool, "s0" a system block, "m2.1" the second block of the third message. */
+const marks = ({ tools = [], system = [], messages }) => [
+    ...tools.flatMap((t, i) => (t.cache_control ? [`t${i}`] : [])),
     ...system.flatMap((b, i) => (b.cache_control ? [`s${i}`] : [])),
     ...messages.flatMap((m, i) => (Array.isArray(m.content) ? m.content.flatMap((b, j) => (b.cache_control ? [`m${i}.${j}`] : [])) : [])),
 ];
@@ -338,14 +338,16 @@ const step = (i, calls = 1) => {
     ];
 };
 
-test("an agent turn marks the rules, the profile, the history and the last message", async () => {
+test("an agent turn marks the tools, what comes before the clock, and the last message", async () => {
     const [p, seen] = stubAnthropic();
-    await p.chat(TURN, TOOLS);
-    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m1.0", "m2.1"]);
-    assert.deepStrictEqual(seen.body.messages[2].content.map((b) => b.text), ["<turn_context>clock</turn_context>", "what's due today?"]);
+    await p.chat(TURN, [...TOOLS, { name: "fetchRecord", description: "read" }]);
+    assert.deepStrictEqual(marks(seen.body), ["t1", "s0", "m2.0"]);
+    assert.strictEqual(seen.body.system.map((b) => b.text).join(""), "rules\n\nclock");
+    assert.deepStrictEqual(seen.body.messages[2].content.map((b) => b.text), ["what's due today?"]);
 
-    await p.chat([...TURN.slice(0, 2), TURN.at(-1)], TOOLS);
-    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m0.1"], "no history, no history mark");
+    await p.chat([TURN[0], { role: "system", content: "routine" }, ...TURN.slice(1)], TOOLS);
+    assert.deepStrictEqual(marks(seen.body), ["t0", "s0", "s1", "m2.0"]);
+    assert.strictEqual(seen.body.system.map((b) => b.text).join(""), "rules\n\nroutine\n\nclock");
 });
 
 test("step 2 repeats step 1's request exactly, and marks its own end", async () => {
@@ -356,12 +358,12 @@ test("step 2 repeats step 1's request exactly, and marks its own end", async () 
     const second = unmarked(seen.body);
     assert.deepStrictEqual(second.messages.slice(0, first.messages.length), first.messages);
     assert.deepStrictEqual([second.system, second.tools], [first.system, first.tools]);
-    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m1.0", "m4.1"]);
+    assert.deepStrictEqual(marks(seen.body), ["t0", "s0", "m4.1"]);
 });
 
 test("never more than four marks, none on an empty block", async () => {
     const [p, seen] = stubAnthropic();
-    const messages = [TURN[0], TURN[1], { role: "system", content: "routine\n\nskill" }, { role: "system", content: "" }, ...TURN.slice(2)];
+    const messages = [TURN[0], { role: "system", content: "routine\n\nskill" }, { role: "system", content: "" }, ...TURN.slice(1)];
     for (let i = 0; i < 20; i++) {
         messages.push(...step(i, 1 + (i % 4)));
         await p.chat(messages, TOOLS);

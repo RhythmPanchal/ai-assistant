@@ -160,17 +160,17 @@ test("the notes blocks sit before the routine's own overlay, not after it", () =
     // was still right, so the guard failed while the property it guards held.
     // It sat at position 13 of 43 in `npm test`, and && short-circuits, so 30
     // suites silently stopped running behind it.
-    const composed = agentSrc.match(/const overlays = \[([^\]]*)\]/);
-    assert.ok(composed, "runAgent no longer composes an `overlays` array — re-read the ordering rule");
+    const composed = agentSrc.match(/const overlays = \{\s*fixed: \[([^\]]*)\]/);
+    assert.ok(composed, "runAgent no longer composes `overlays.fixed` — re-read the ordering rule");
 
     const parts = composed[1].split(",").map(x => x.trim()).filter(Boolean);
-    const flows = parts.findIndex(x => x.startsWith("...routineOverlays"));
+    const flow = parts.findIndex(x => x.startsWith("first"));
 
-    assert.ok(flows >= 0, "the flow overlays are no longer spread into `overlays`");
-    assert.strictEqual(flows, parts.length - 1,
-        "the routine's procedure and data stay last, where recency weighs most");
-    assert.ok(flows >= 1,
-        "the notes blocks must be composed before the flow overlays, not after");
+    assert.ok(flow >= 0, "the routine's procedure is no longer in `overlays.fixed`");
+    assert.strictEqual(flow, parts.length - 1,
+        "the routine's procedure stays last, where recency weighs most; its data follows in `live`");
+    assert.ok(flow >= 1,
+        "the notes blocks must be composed before the routine's procedure, not after");
 });
 
 test("the labelled copy is in the same order as the prompt", () => {

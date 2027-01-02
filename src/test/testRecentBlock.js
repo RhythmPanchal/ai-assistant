@@ -146,29 +146,30 @@ ok("a plan followed with nothing unplanned does not mention unplanned work",
         .includes("Productivity: (followed the plan: 100% of the plan)"));
 
 // ------------------------------------------------------- prompt placement --
-ok("the shared rules come first, then the profile and recent, then old history",
-    SECTION_ORDER.join() === "identity,hardRules,defaults,output,profile,recent,earlier");
+ok("the clock comes after everything that stays the same",
+    SECTION_ORDER.join() === "identity,profile,recent,hardRules,defaults,output,earlier,now");
 
-const withBlock = buildSystemInstruction([], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER" });
-ok("the block reaches the system prompt", withBlock.includes("RECENT-MARKER"));
-ok("it is placed after the profile",
-    withBlock.indexOf("RECENT-MARKER") > withBlock.indexOf("PROFILE-MARKER"));
+const now = new Date("2026-09-19T10:00:00Z");
+const options = { profile: "PROFILE-MARKER", recent: "RECENT-MARKER", now };
+const [sections, clock] = buildSystemParts({}, options);
+ok("the block reaches the system prompt, right after the profile", sections.includes("PROFILE-MARKER\n\nRECENT-MARKER\n\n====="));
+ok("it is placed before the rules", sections.indexOf("RECENT-MARKER") < sections.indexOf("HARD RULES"));
+ok("rule 4 points down to the clock", sections.includes("The server reads these as the local time below."));
 
-const parts = buildSystemParts(["OVERLAY-MARKER"], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER", carriedFrom: "2026-09-18" });
+const routine = { fixed: ["NUDGE-MARKER", "FIXED-MARKER"], live: ["STATE-MARKER", "DATA-MARKER"] };
+const parts = buildSystemParts(routine, { ...options, carriedFrom: "2026-09-18" });
 ok("a routine turn has three parts", parts.length === 3, String(parts.length));
-ok("the shared part names nobody and no day, and is the same for everyone",
-    !/MARKER|2026-09-18/.test(parts[0]) && parts[0] === buildSystemParts([], { profile: "SOMEONE ELSE" })[0]);
-ok("the profile and recent are the personal part", parts[1] === "PROFILE-MARKER\n\nRECENT-MARKER");
-ok("old history then the routine close the system text",
-    parts[2].startsWith("=") && parts[2].indexOf("IS OLD") < parts[2].indexOf("ACTIVE ROUTINE") && parts[2].trimEnd().endsWith("OVERLAY-MARKER"));
-ok("joined, the parts are the whole instruction",
-    parts.join("\n\n") === buildSystemInstruction(["OVERLAY-MARKER"], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER", carriedFrom: "2026-09-18" }));
-ok("an ordinary turn has two parts", buildSystemParts([], { profile: "PROFILE-MARKER" }).length === 2);
+ok("the sections are the first, whatever the routine", parts[0] === sections);
+ok("old history then the routine's instructions are the second",
+    /^=+\nTHE CONVERSATION BELOW IS OLD[^]*ACTIVE ROUTINE[^]*NUDGE-MARKER\n\nFIXED-MARKER$/.test(parts[1]), parts[1]);
+ok("the clock then its state and live data are the last", parts[2] === `${clock}\n\nSTATE-MARKER\n\nDATA-MARKER`);
+ok("joined, the parts are the whole instruction", parts.join("\n\n") === buildSystemInstruction(routine, { ...options, carriedFrom: "2026-09-18" }));
+ok("an ordinary turn has two parts", buildSystemParts().length === 2);
 
 // Day one for every user, and every day until the first pass runs.
-const without = buildSystemInstruction([], { profile: "PROFILE-MARKER", recent: "" });
+const without = buildSystemInstruction({}, { ...options, recent: "" });
 ok("an absent block leaves no blank gap", !/\n\n\n/.test(without), "empty section left a hole in the prompt");
-ok("the prompt is otherwise unchanged when absent", without === withBlock.replace("\n\nRECENT-MARKER", ""));
+ok("the prompt is otherwise unchanged when absent", without === buildSystemInstruction({}, options).replace("\n\nRECENT-MARKER", ""));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
