@@ -5,7 +5,7 @@ import { recordReminderResponse } from "../../../scheduler/reminderResponse.js";
 
 export class CreateOneTimeReminderTool extends BaseTool {
     static name = "createOneTimeReminder";
-    static description = "Creates a one-time reminder for the user. It will trigger once at the specified time. Always confirm the exact date and time with the user before calling this.";
+    static description = "Creates a one-time reminder for the user. It will trigger once at the specified time. When the time is clear ('in 45 minutes', 'tomorrow at noon'), call this straight away, then tell the user when it will fire. Ask first only when the time is missing or unclear.";
     static parameters = {
         type: "object",
         properties: {
