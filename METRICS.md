@@ -32,7 +32,7 @@ Input tokens fell 20% and list cost per turn 53%. The lead model was switched to
 
 ## Prompt caching: before and after
 
-What changed: Claude Haiku 5.5 reads the fixed part of the prompt from cache, and the clock moved from the middle of the system text to the newest message so that the cache holds.
+What changed: Claude Haiku 5.5 reads the fixed part of the prompt from cache, and the clock moved from the middle of the system text to after everything that stays the same between turns, so that the cache holds. Only the open routine's state and live data, the chat history and the newest message come after it.
 
 ### Eval
 
