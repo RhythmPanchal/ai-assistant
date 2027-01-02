@@ -77,6 +77,19 @@ Turns answered only by Claude Haiku 5.5, 2026-11-03 to 2027-01-02, all with 0 ca
 
 After: not yet measured. It will come from `npm run vitals` for the first two full weeks after the deploy, next to December.
 
+## Thinking time
+
+Claude Haiku 5.5 thinks before it answers. Each request stores the wait for anything at all (`ttftMs`) and for the first visible text or tool call (`firstOutputMs`), so the gap is the thinking. Checked live on 2027-01-02 with four direct requests, no tools and no cache:
+
+| Thinking tokens | First token | First output | Gap |
+| --- | --- | --- | --- |
+| 2,961 | 662 ms | 12,216 ms | 11,554 ms |
+| 831 | 601 ms | 4,040 ms | 3,439 ms |
+| 443 | 863 ms | 2,584 ms | 1,721 ms |
+| 0 | 609 ms | 609 ms | 0 ms |
+
+The gap grows with the thinking, about 4 ms per thinking token, so the split is usable.
+
 ## Accuracy
 
 - **Night routine (live model, graded on what landed in MongoDB):** fully correct runs 17/21 → 20/21, checks passed 154/165 → 242/243. The realistic night (lunch already logged, then a party dinner and a rickshaw) went 0/3 → 3/3. Duplicate expenses 3 → 0, calorie totals that disagreed with the meals 1 → 0. Run on fallback models, which is the harder case.
