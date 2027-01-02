@@ -109,7 +109,7 @@ export class ProviderManager {
      * @param {Function} [opts.onAttempt] (provider, model) BEFORE each request
      *        — a request about to be spent, whatever comes back.
      * @param {Function} [opts.onResult]  ({provider, model, ok, usage,
-     *        latencyMs, errorKind}) AFTER each request, on both the success and
+     *        details, latencyMs, errorKind}) AFTER each request, on both the success and
      *        the failure path. Tokens and latency are only knowable here.
      */
     async chatWithFallback(messages, tools, { onAttempt, onResult } = {}) {
@@ -139,7 +139,7 @@ export class ProviderManager {
                     res.model = model;
                     onResult?.({
                         provider: name, model, ok: true,
-                        usage: res.usage, latencyMs: Date.now() - startedAt,
+                        usage: res.usage, details: res.details, latencyMs: Date.now() - startedAt,
                         // The response itself, for a caller recording what came
                         // back. Passed rather than returned-and-inspected so the
                         // meter and the tracer see the same thing at the same
@@ -150,7 +150,7 @@ export class ProviderManager {
                 } catch (err) {
                     const { kind } = classifyQuotaError(err);
                     onResult?.({
-                        provider: name, model, ok: false, usage: null,
+                        provider: name, model, ok: false, usage: null, details: err.details,
                         latencyMs: Date.now() - startedAt, errorKind: kind,
                         errorMessage: err.message, response: null,
                     });

@@ -11,6 +11,7 @@
  */
 
 import { estimateCost } from "../../config/pricing.js";
+import { makeDetails, startTimer, wasCutOff } from "./BaseLLMProvider.js";
 
 export const LLM_USAGE = "llmUsage";
 
@@ -66,6 +67,12 @@ const safeKey = (s) => String(s).replace(/\./g, "_");
 
 export function startTurn(userId, source = "telegram", task = null) {
   const startedAt = Date.now();
+  const elapsed = startTimer();
+  // From the start of the turn, so context loading, tools and failed attempts
+  // are in both. replyStartMs belongs to the last request, and stays null when
+  // that one asked for tools instead of writing the reply.
+  let ttftMs = null;
+  let replyStartMs = null;
   let calls = 0;
   let steps = 0;
   let llmMs = 0;
@@ -100,6 +107,8 @@ export function startTurn(userId, source = "telegram", task = null) {
       steps, calls,
       durationMs,
       llmMs,
+      ttftMs,
+      replyStartMs,
       // Everything not spent waiting on a model. Derived, so the split needs
       // no per-tool timing.
       toolMs: Math.max(0, durationMs - llmMs),
@@ -135,8 +144,16 @@ export function startTurn(userId, source = "telegram", task = null) {
      * exactly when that matters — recording only successes would go quiet at
      * the moment there is most to explain.
      */
-    recordResult({ provider, model, ok, usage = null, latencyMs = 0, errorKind = null }) {
+    recordResult({ provider, model, ok, usage = null, details = null, latencyMs = 0, errorKind = null, response = null }) {
       llmMs += latencyMs;
+      const d = makeDetails(details ?? {});
+      const sentAt = elapsed() - latencyMs;
+      const sinceTurnStart = (ms) => (ok && ms !== null ? sentAt + ms : null);
+      if (ok && !attempts.some((a) => a.ok)) ttftMs = sinceTurnStart(d.ttftMs);
+      replyStartMs = response?.hasToolCalls() ? null : sinceTurnStart(d.firstOutputMs);
+      if (ok && wasCutOff(d.stopReason)) {
+        console.warn(`[usage] ${provider}:${model} reply cut off (${d.stopReason})`);
+      }
       const { listUsd, cachePriced } = ok && usage
         ? estimateCost(provider, model, usage)
         : { listUsd: null, cachePriced: true };
@@ -145,7 +162,8 @@ export function startTurn(userId, source = "telegram", task = null) {
         provider, model, ok, latencyMs,
         input: usage?.input ?? 0,
         output: usage?.output ?? 0,
-        reasoning: usage?.reasoning ?? 0,
+        // null when the provider answered without saying how much it thought.
+        reasoning: usage ? usage.reasoning ?? null : 0,
         cached: usage?.cached ?? 0,
         cacheWrite: usage?.cacheWrite ?? 0,
         // What the provider says it charged. Ones that stay silent contribute
@@ -155,6 +173,7 @@ export function startTurn(userId, source = "telegram", task = null) {
         listUsd,
         cachePriced,
         errorKind,
+        ...d,
       });
     },
 
@@ -202,7 +221,7 @@ export function startTurn(userId, source = "telegram", task = null) {
         : `$${s.cost.listUsd.toFixed(6)}${s.cost.priced ? "" : "+"} list`;
       console.log(
         `[usage] turn done: calls=${calls} [${mix}] source=${source} ` +
-          `outcome=${outcome} ${durationMs}ms (llm ${s.llmMs}ms / tools ${s.toolMs}ms) ` +
+          `outcome=${outcome} ${durationMs}ms (llm ${s.llmMs}ms / tools ${s.toolMs}ms / first token ${s.ttftMs === null ? "unknown" : `${s.ttftMs}ms`}) ` +
           `tok ${s.tokens.input}in (${s.tokens.cached} cached, ${s.tokens.cacheWrite} written)/${s.tokens.output}out` +
           (s.tokens.reasoning ? ` (${s.tokens.reasoning} reasoning)` : "") +
           ` ${money}`

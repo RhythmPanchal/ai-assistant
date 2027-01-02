@@ -210,7 +210,7 @@ export class TraceBuilder {
      * One request that actually went out — failures included, because a step
      * that took nine seconds spent most of it on the ones that failed.
      */
-    addAttempt({ provider, model, ok, latencyMs, errorKind = null, errorMessage = null, response = null }) {
+    addAttempt({ provider, model, ok, latencyMs, errorKind = null, errorMessage = null, details = null, response = null }) {
         const step = this.steps[this.steps.length - 1];
         if (!step) return this;
 
@@ -221,9 +221,7 @@ export class TraceBuilder {
             latencyMs: Math.round(latencyMs ?? 0),
             errorKind,
             errorMessage: errorMessage ? String(errorMessage).slice(0, 1000) : null,
-            finishReason: response?.rawResponse?.candidates?.[0]?.finishReason
-                ?? response?.rawResponse?.choices?.[0]?.finish_reason
-                ?? null,
+            finishReason: details?.stopReason ?? null,
             rawResponse: clipObject(slimResponse(response?.rawResponse ?? null), MAX_RAW_CHARS),
         });
         return this;

@@ -111,6 +111,12 @@ const chatHistorySchema = {
         llmMs: { bsonType: ["int", "long"] },
         toolMs: { bsonType: ["int", "long"] },
 
+        // Both from the start of the turn: to the first token of the first
+        // request that succeeded, and to the first visible token of the one that
+        // wrote the reply. null or absent means unknown, never 0.
+        ttftMs: { bsonType: ["int", "long", "null"] },
+        replyStartMs: { bsonType: ["int", "long", "null"] },
+
         models: {
           bsonType: "array",
           description: "Distinct provider:model that served a step",
@@ -159,13 +165,22 @@ const chatHistorySchema = {
               latencyMs: { bsonType: ["int", "long"] },
               input: { bsonType: ["int", "long"] },
               output: { bsonType: ["int", "long"] },
-              reasoning: { bsonType: ["int", "long"] },
+              // null: not reported. 0 from Anthropic on a row with no
+              // stopReason field is also unknown, as it was not read then.
+              reasoning: { bsonType: ["int", "long", "null"] },
               cached: { bsonType: ["int", "long"] },
               cacheWrite: { bsonType: ["int", "long"] },
               billedUsd: { bsonType: ["double", "int"] },
               listUsd: { bsonType: ["double", "int", "null"] },
               cachePriced: { bsonType: "bool" },
-              errorKind: { bsonType: ["string", "null"] }
+              errorKind: { bsonType: ["string", "null"] },
+              // See makeDetails in BaseLLMProvider. Absent on older rows.
+              ttftMs: { bsonType: ["int", "long", "null"] },
+              firstOutputMs: { bsonType: ["int", "long", "null"] },
+              stopReason: { bsonType: ["string", "null"] },
+              errorCode: { bsonType: ["string", "null"] },
+              requestId: { bsonType: ["string", "null"] },
+              servedModel: { bsonType: ["string", "null"] }
             }
           }
         }

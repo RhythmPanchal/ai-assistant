@@ -1,3 +1,5 @@
+import { wasCutOff } from "../agent/llm/BaseLLMProvider.js";
+
 export const mean = (xs) => {
     const v = xs.filter(x => Number.isFinite(x));
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
@@ -21,6 +23,37 @@ export function spread(values) {
         p95: percentile(values, 95),
         p99: percentile(values, 99),
     };
+}
+
+/**
+ * Waiting times, cut-off replies and failures over turns, each a chatHistory
+ * metrics object. `requests` and `turns` are what each spread's `n` is out of.
+ */
+export function requestStats(turns) {
+    const attempts = turns.flatMap(t => t.attempts ?? []);
+    const served = attempts.filter(a => a.ok);
+    const errorCodes = {};
+    for (const { errorCode } of attempts.filter(a => !a.ok)) {
+        errorCodes[errorCode ?? "not recorded"] = (errorCodes[errorCode ?? "not recorded"] ?? 0) + 1;
+    }
+    return {
+        requests: served.length, turns: turns.length,
+        ttft: spread(served.map(a => a.ttftMs)),
+        firstOutput: spread(served.map(a => a.firstOutputMs)),
+        replyStart: spread(turns.map(t => t.replyStartMs)),
+        cutOff: served.filter(a => wasCutOff(a.stopReason)).length,
+        errorCodes,
+    };
+}
+
+/**
+ * A turn's thinking tokens, or null when some request did not report them.
+ * Anthropic's were not read before stopReason was stored, so its 0 on such a
+ * row is unknown too.
+ */
+export function reasoningTokens({ tokens, attempts = [] }) {
+    const unknown = attempts.some(a => a.ok && (a.reasoning === null || (a.provider === "anthropic" && a.stopReason === undefined)));
+    return unknown ? null : tokens?.reasoning;
 }
 
 /** P(X <= k) for X ~ Binomial(n, 0.5). */

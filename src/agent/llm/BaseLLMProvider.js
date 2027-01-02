@@ -31,12 +31,44 @@ export function makeUsage({
     return { input, output, reasoning, cached, cacheWrite, total: total ?? input + output, billedUsd };
 }
 
+/**
+ * What is worth knowing about one request besides its answer and its tokens.
+ * null means unknown, never zero.
+ *
+ * `ttftMs` is the wait for anything at all, thinking included; `firstOutputMs`
+ * the wait for visible text or a tool call. `stopReason` is the provider's own
+ * word. `errorCode` is an HTTP status, the provider's error type, or one of
+ * timeout, stream_cut, refusal, cut_off_tool_call — never the error text, which
+ * can hold what the user wrote.
+ */
+export function makeDetails({
+    ttftMs = null, firstOutputMs = null, stopReason = null,
+    errorCode = null, requestId = null, servedModel = null,
+} = {}) {
+    return { ttftMs, firstOutputMs, stopReason, errorCode, requestId, servedModel };
+}
+
+const CUT_OFF = ["max_tokens", "model_context_window_exceeded", "MAX_TOKENS", "length"];
+
+/** Did the model stop because it ran out of room, in any provider's words? */
+export const wasCutOff = (stopReason) => CUT_OFF.includes(stopReason);
+
+/**
+ * A stopwatch for one request, in whole milliseconds. performance.now() because
+ * the eval shifts Date.now() for each case.
+ */
+export function startTimer() {
+    const startedAt = performance.now();
+    return () => Math.floor(performance.now() - startedAt);
+}
+
 export class LLMResponse {
-    constructor({ text = null, toolCalls = [], rawResponse = null, usage = null } = {}) {
+    constructor({ text = null, toolCalls = [], rawResponse = null, usage = null, details = null } = {}) {
         this.text = text;
         this.toolCalls = toolCalls;
         this.rawResponse = rawResponse;
         this.usage = usage;
+        this.details = details;
     }
 
     hasToolCalls() {
@@ -63,8 +95,22 @@ export class BaseLLMProvider {
         return this._name || this.constructor.name;
     }
 
-    async chat(_messages, _tools) {
-        throw new Error(`${this.constructor.name} must implement chat()`);
+    /** One request. The answer carries its `details`, and so does a failure. */
+    async chat(messages, tools) {
+        const details = makeDetails();
+        try {
+            const response = await this._send(messages, tools, details);
+            response.details = details;
+            return response;
+        } catch (err) {
+            err.details = details;
+            throw err;
+        }
+    }
+
+    /** Sends the request and fills `details` in as it learns them. */
+    async _send(_messages, _tools, _details) {
+        throw new Error(`${this.constructor.name} must implement _send()`);
     }
 
     /** Model ids this account can actually reach. [] if unsupported. */

@@ -12,6 +12,7 @@
 import "dotenv/config";
 import assert from "node:assert";
 import express from "express";
+import { anthropicEvents, streamResponse } from "./support/streams.js";
 
 process.env.MONGODB_DB_NAME = "Rasmalai-test-reactions";
 process.env.TELEGRAM_BOT_TOKEN = "test-token";
@@ -52,10 +53,9 @@ globalThis.fetch = async (input, init = {}) => {
         note("pick", { body, text });
         const said = await picker({ text, signal: init.signal });
         if (said instanceof Response) return said;
-        return json({
-            id: "m", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn",
-            content: said ? [{ type: "text", text: said }] : [], usage: { input_tokens: 500, output_tokens: 5 },
-        });
+        return streamResponse(anthropicEvents({
+            model: body.model, content: said ? [{ type: "text", text: said }] : [], usage: { input_tokens: 500, output_tokens: 5 },
+        }));
     }
 
     if (url.hostname === "api.telegram.org") {

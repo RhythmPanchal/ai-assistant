@@ -11,6 +11,8 @@
  */
 import assert from "node:assert";
 import { classifyQuotaError, startTurn } from "../agent/llm/usageMeter.js";
+import { LLMResponse, ToolCall } from "../agent/llm/BaseLLMProvider.js";
+import { reasoningTokens, requestStats } from "../eval/stats.js";
 import { estimateCost, PRICES } from "../config/pricing.js";
 
 const quotaFailure = (quotaId, retryDelay) => ({
@@ -82,14 +84,47 @@ const costTests = [
     assert.strictEqual(cost.cachePriced, false);
     assert.deepStrictEqual(attempts.map((a) => a.cacheWrite), [30, 0, 0]);
   }],
+  ["a turn's two waits count from its start, failures and tools included", (t) => {
+    let now = 5000;
+    const realNow = performance.now;
+    performance.now = () => now;
+    t.after = () => { performance.now = realNow; };
+    const wait = (ms) => { now += ms; };
+    const call = new LLMResponse({ toolCalls: [new ToolCall("x", {})] });
+    const meter = startTurn(1);
+    wait(100);
+    meter.recordResult({ ok: false, latencyMs: 100, details: { errorCode: "stream_cut" } });
+    wait(60);
+    meter.recordResult({ ok: true, latencyMs: 60, details: { ttftMs: 20, firstOutputMs: 30 }, response: call });
+    assert.strictEqual(meter.summary().ttftMs, 120);
+    assert.strictEqual(meter.summary().replyStartMs, null, "it asked for a tool, so there is no reply yet");
+    wait(120);
+    meter.recordResult({ ok: true, latencyMs: 50, details: { ttftMs: 10, firstOutputMs: 40, stopReason: "max_tokens" }, response: new LLMResponse({ text: "hi" }) });
+    const s = meter.summary();
+    assert.strictEqual(s.ttftMs, 120);
+    assert.strictEqual(s.replyStartMs, 270);
+    assert.strictEqual(s.attempts[2].stopReason, "max_tokens");
+  }],
+  ["reports leave out what older rows never measured", () => {
+    const old = { tokens: { reasoning: 0 }, attempts: [{ ok: true, provider: "anthropic", reasoning: 0 }, { ok: false }] };
+    const now = { tokens: { reasoning: 40 }, replyStartMs: 900, attempts: [{ ok: true, provider: "anthropic", reasoning: 40, ttftMs: 500, firstOutputMs: 800, stopReason: "max_tokens" }, { ok: false, errorCode: "timeout" }] };
+    const r = requestStats([old, now]);
+    assert.deepStrictEqual([r.requests, r.ttft.n, r.ttft.avg, r.turns, r.replyStart.n, r.cutOff], [2, 1, 500, 2, 1, 1]);
+    assert.deepStrictEqual(r.errorCodes, { "not recorded": 1, timeout: 1 });
+    assert.strictEqual(reasoningTokens(old), null);
+    assert.strictEqual(reasoningTokens(now), 40);
+  }],
 ];
 for (const [name, fn] of costTests) {
+  const t = {};
   try {
-    fn();
+    fn(t);
     pass++;
     console.log(`PASS  ${name}`);
   } catch (e) {
     console.log(`FAIL  ${name}\n      ${e.message}`);
+  } finally {
+    t.after?.();
   }
 }
 

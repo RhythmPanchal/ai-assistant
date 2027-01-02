@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { BaseLLMProvider, LLMResponse, ToolCall, makeUsage } from "./BaseLLMProvider.js";
+import { BaseLLMProvider, LLMResponse, ToolCall, makeUsage, startTimer } from "./BaseLLMProvider.js";
 
 const DEFAULT_TIMEOUT_MS = 60000;
 
@@ -38,12 +38,13 @@ export class AnthropicProvider extends BaseLLMProvider {
         this._model = model;
         this._maxTokens = maxTokens || DEFAULT_MAX_TOKENS;
         this._thinking = thinking;
+        this._timeoutMs = timeoutMs || DEFAULT_TIMEOUT_MS;
 
         // maxRetries 0 because ProviderManager owns retry and backoff. Left at
         // the SDK default of 2 the two layers multiply: 3 attempts become 9.
         this._client = client ?? new Anthropic({
             apiKey,
-            timeout: timeoutMs || DEFAULT_TIMEOUT_MS,
+            timeout: this._timeoutMs,
             maxRetries: 0,
         });
     }
@@ -151,13 +152,27 @@ export class AnthropicProvider extends BaseLLMProvider {
         return body;
     }
 
-    async chat(messages, tools) {
+    /**
+     * Streamed so the first token can be timed; the answer is used only once it
+     * is complete.
+     */
+    async _send(messages, tools, details) {
         const body = this._request(messages, tools);
+
+        // The SDK's own timeout stops counting when the headers arrive, so a
+        // stream that stalls after that would hang for ever without this.
+        const signal = AbortSignal.timeout(this._timeoutMs);
+        const elapsed = startTimer();
+        const stream = this._client.messages.stream(body, { signal });
+        stream.on("connect", () => { details.requestId = stream.request_id ?? null; });
+        stream.on("streamEvent", (event) => readEvent(event, details, elapsed));
 
         let res;
         try {
-            res = await this._client.messages.create(body);
+            res = await stream.finalMessage();
         } catch (err) {
+            details.requestId ??= err?.requestID ?? null;
+            details.errorCode = errorCode(err, { timedOut: signal.aborted, started: Boolean(stream.response) });
             // Status must survive in the message — classifyQuotaError reads it
             // to tell a per-minute burst from an exhausted daily bucket.
             throw new Error(`[Anthropic] API Error: ${err?.status ?? "no status"} ${err?.message ?? String(err)}`);
@@ -166,6 +181,7 @@ export class AnthropicProvider extends BaseLLMProvider {
         // A safety decline returns 200 with no usable content. Thrown so the
         // chain falls through to the next model instead of replying blankly.
         if (res.stop_reason === "refusal") {
+            details.errorCode = "refusal";
             throw new Error(
                 `[Anthropic] API Error: refusal (${res.stop_details?.category ?? "no category"})`
             );
@@ -175,6 +191,14 @@ export class AnthropicProvider extends BaseLLMProvider {
         const toolCalls = blocks
             .filter((b) => b.type === "tool_use")
             .map((b) => new ToolCall(b.name, b.input ?? {}, b.id));
+
+        // Cut off inside a call, the SDK hands over the arguments that did
+        // arrive as if they were all of them. Running that saves a wrong record.
+        if (toolCalls.length && res.stop_reason !== "tool_use") {
+            details.errorCode = "cut_off_tool_call";
+            throw new Error(`[Anthropic] API Error: tool call cut off (${res.stop_reason})`);
+        }
+
         const text = blocks
             .filter((b) => b.type === "text")
             .map((b) => b.text)
@@ -188,6 +212,26 @@ export class AnthropicProvider extends BaseLLMProvider {
             usage: readUsage(res),
         });
     }
+}
+
+/** What one stream event says about the request: its model, its timing, how it ended. */
+function readEvent(event, details, elapsed) {
+    if (event.type === "message_start") details.servedModel = event.message.model ?? null;
+    if (event.type === "message_delta") details.stopReason = event.delta.stop_reason ?? null;
+
+    const opened = event.type === "content_block_start" ? event.content_block.type : null;
+    const visible = opened === "tool_use" || (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text);
+    if (!visible && opened !== "thinking" && opened !== "redacted_thinking") return;
+
+    const ms = elapsed();
+    details.ttftMs ??= ms;
+    if (visible) details.firstOutputMs ??= ms;
+}
+
+function errorCode(err, { timedOut, started }) {
+    if (timedOut || err instanceof Anthropic.APIConnectionTimeoutError) return "timeout";
+    if (err?.status) return String(err.status);
+    return err?.type ?? (started ? "stream_cut" : null);
 }
 
 const textBlock = (text) => ({ type: "text", text: String(text) });
@@ -205,8 +249,8 @@ function asText(content) {
  * input_tokens EXCLUDES both cache figures here, where every other provider's
  * prompt count is the whole prompt. They are added back so `input` means the
  * same thing across providers and both stay subsets of it rather than
- * additions to it. Haiku 4.5 runs without thinking, so there is no reasoning
- * count to reconcile.
+ * additions to it. output_tokens already includes the thinking; its count is
+ * null when the API does not give one.
  */
 function readUsage(res) {
     const u = res?.usage;
@@ -217,6 +261,7 @@ function readUsage(res) {
     return makeUsage({
         input: (u.input_tokens || 0) + cached + cacheWrite,
         output: u.output_tokens || 0,
+        reasoning: u.output_tokens_details?.thinking_tokens ?? null,
         cached,
         cacheWrite,
     });

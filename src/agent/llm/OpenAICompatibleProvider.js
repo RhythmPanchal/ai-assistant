@@ -62,7 +62,7 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
         return system ? [{ role: "system", content: system }, ...rest] : rest;
     }
 
-    async chat(messages, tools) {
+    async _send(messages, tools, details) {
         const body = {
             model: this._model,
             messages: this._formatMessages(messages),
@@ -82,19 +82,32 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
         if (this._apiKey) headers.Authorization = `Bearer ${this._apiKey}`;
 
         // Without a timeout a stalled provider holds the whole agent turn open.
-        const res = await fetch(`${this._baseURL}/chat/completions`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(this._timeoutMs),
-        });
+        const signal = AbortSignal.timeout(this._timeoutMs);
+        let res;
+        let data;
+        try {
+            res = await fetch(`${this._baseURL}/chat/completions`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+                signal,
+            });
+            if (res.ok) data = await res.json();
+        } catch (err) {
+            if (signal.aborted) details.errorCode = "timeout";
+            throw err;
+        }
 
         if (!res.ok) {
+            details.errorCode = String(res.status);
             // Status must survive in the message — classifyQuotaError reads it.
             throw new Error(`[${this._name}] API Error: ${res.status} ${await res.text()}`);
         }
 
-        const data = await res.json();
+        details.stopReason = data.choices?.[0]?.finish_reason ?? null;
+        details.requestId = data.id ?? null;
+        details.servedModel = data.model ?? null;
+
         const msg = data.choices?.[0]?.message;
         if (!msg) throw new Error(`[${this._name}] malformed response: no choices[0].message`);
 

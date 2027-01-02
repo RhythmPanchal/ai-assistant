@@ -3,12 +3,15 @@
  * Offline — global fetch is stubbed, no API keys or DB needed.
  */
 import assert from "node:assert";
+import Anthropic from "@anthropic-ai/sdk";
 import { agentConfig } from "../config/agent.config.js";
 import { GeminiProvider, FOREIGN_CALL_SIGNATURE } from "../agent/llm/GeminiProvider.js";
 import { OpenAICompatibleProvider } from "../agent/llm/OpenAICompatibleProvider.js";
 import { AnthropicProvider } from "../agent/llm/AnthropicProvider.js";
 import { classifyQuotaError } from "../agent/llm/usageMeter.js";
 import { ProviderManager, createProvider } from "../agent/llm/createProvider.js";
+import { startTurn } from "../agent/llm/usageMeter.js";
+import { anthropicEvents, streamResponse } from "./support/streams.js";
 
 const realFetch = global.fetch;
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
@@ -208,8 +211,8 @@ test("all providers failing reports every reason", () =>
 
 // ── Anthropic wire format ──────────────────────────────────────────────────
 //
-// The SDK does not go through global fetch, so a stand-in client captures the
-// request instead. What is pinned here is the translation: everything below is
+// The real SDK, with its own fetch stubbed: it builds the request and reads the
+// stream. What is pinned here is the translation: everything below is
 // a 400 from the Messages API rather than a worse answer.
 
 const ANTHROPIC_REPLY = {
@@ -218,19 +221,21 @@ const ANTHROPIC_REPLY = {
     usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 },
 };
 
+/** `reply` is a complete message, or (signal) => Response. */
+function anthropicClient(reply, seen = {}) {
+    return new Anthropic({
+        apiKey: "k", maxRetries: 0,
+        fetch: async (_url, { body, signal }) => {
+            seen.body = JSON.parse(body);
+            return typeof reply === "function" ? reply(signal) : streamResponse(anthropicEvents(reply));
+        },
+    });
+}
+
 /** @returns {[AnthropicProvider, {body: object}]} */
 function stubAnthropic(reply = ANTHROPIC_REPLY, options = {}) {
     const seen = {};
-    const client = {
-        messages: {
-            create: async (body) => {
-                seen.body = body;
-                if (reply instanceof Error) throw reply;
-                return reply;
-            },
-        },
-    };
-    return [new AnthropicProvider({ model: "claude-haiku-4-5", client, ...options }), seen];
+    return [new AnthropicProvider({ model: "claude-haiku-4-5", client: anthropicClient(reply, seen), ...options }), seen];
 }
 
 // Two calls in one assistant turn, each answered separately — the shape the
@@ -307,7 +312,7 @@ test("maps tool parameters onto input_schema, and always sends max_tokens", asyn
 });
 
 test("leaves thinking out of the request unless it is asked for", async () => {
-    const plain = { model: "claude-haiku-4-5", max_tokens: 8192, messages: [{ role: "user", content: "hi" }] };
+    const plain = { model: "claude-haiku-4-5", max_tokens: 8192, messages: [{ role: "user", content: "hi" }], stream: true };
 
     const [standard, sent] = stubAnthropic();
     await standard.chat([{ role: "user", content: "hi" }]);
@@ -375,8 +380,7 @@ test("without tools only the instruction is marked", async () => {
 
 test("createProvider hands its options to the Anthropic provider", async () => {
     const seen = {};
-    const client = { messages: { create: async (body) => { seen.body = body; return ANTHROPIC_REPLY; } } };
-    const p = createProvider("anthropic", "k", "claude-haiku-5-5", { client, thinking: { type: "disabled" } });
+    const p = createProvider("anthropic", "k", "claude-haiku-5-5", { client: anthropicClient(ANTHROPIC_REPLY, seen), thinking: { type: "disabled" } });
     await p.chat([{ role: "user", content: "hi" }]);
     assert.strictEqual(seen.body.model, "claude-haiku-5-5");
     assert.deepStrictEqual(seen.body.thinking, { type: "disabled" });
@@ -413,12 +417,13 @@ test("parses tool_use blocks, keeping the id the next turn has to echo", async (
 });
 
 test("keeps the HTTP status in the error so a 429 stays classifiable", async () => {
-    const err = new Error("rate limited");
-    err.status = 429;
-    const [p] = stubAnthropic(err);
+    const [p] = stubAnthropic(() => new Response(
+        JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "rate limited" } }), { status: 429 }
+    ));
     await assert.rejects(() => p.chat(PARALLEL, TOOLS), (e) => {
         // ProviderManager reads this to tell a burst from an exhausted day.
         assert.strictEqual(classifyQuotaError(e).is429, true);
+        assert.strictEqual(e.details.errorCode, "429");
         return /429/.test(e.message);
     });
 });
@@ -432,8 +437,142 @@ test("a refusal fails the entry instead of returning an empty reply", async () =
     });
     // Returning it would send the user a blank message; throwing moves the
     // chain to the next model.
-    await assert.rejects(() => p.chat(PARALLEL, TOOLS), /refusal \(cyber\)/);
+    await assert.rejects(() => p.chat(PARALLEL, TOOLS), (e) => /refusal \(cyber\)/.test(e.message) && e.details.errorCode === "refusal");
 });
+
+// ── streaming ──────────────────────────────────────────────────────────────
+
+const TWO_CALLS = {
+    content: [
+        { type: "thinking", thinking: "", signature: "" },
+        { type: "text", text: "On it." },
+        { type: "tool_use", id: "t1", name: "createRecord", input: { item: "auto", amount: 200 } },
+        { type: "tool_use", id: "t2", name: "createRecord", input: {} },
+    ],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 300, output_tokens_details: { thinking_tokens: 200 }, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 },
+};
+
+test("Anthropic: a streamed answer comes out whole, with what the request was", async () => {
+    const [p] = stubAnthropic(TWO_CALLS);
+    const res = await p.chat(PARALLEL, TOOLS);
+    assert.strictEqual(res.text, "On it.");
+    assert.deepStrictEqual(res.toolCalls.map((t) => [t.id, t.name, t.args]), [["t1", "createRecord", { item: "auto", amount: 200 }], ["t2", "createRecord", {}]]);
+    assert.deepStrictEqual([res.usage.input, res.usage.cached, res.usage.cacheWrite, res.usage.output, res.usage.reasoning], [125, 20, 5, 300, 200]);
+    const { ttftMs, firstOutputMs, ...rest } = res.details;
+    assert.ok(Number.isInteger(ttftMs) && Number.isInteger(firstOutputMs));
+    assert.deepStrictEqual(rest, { stopReason: "tool_use", errorCode: null, requestId: "req_1", servedModel: "claude-haiku-5-5" });
+});
+
+test("Anthropic: thinking is timed apart from the first output", async () => {
+    const near = (got, want) => assert.ok(Math.abs(got - want) < 50, `${got}ms is not near ${want}ms`);
+    const paced = (content) => () => {
+        const events = anthropicEvents({ content });
+        const at = (test) => events.findIndex(test);
+        events.splice(at((e) => e.type === "content_block_start"), 0, 100);
+        if (content.length > 1) events.splice(at((e) => e.delta?.type === "text_delta"), 0, 300);
+        return streamResponse(events);
+    };
+    const text = { type: "text", text: "done" };
+    const [thinks] = stubAnthropic(paced([{ type: "thinking", thinking: "", signature: "" }, text]));
+    const { details } = await thinks.chat(PARALLEL, TOOLS);
+    near(details.ttftMs, 100);
+    near(details.firstOutputMs, 400);
+
+    const [plain] = stubAnthropic(paced([text]));
+    const quick = (await plain.chat(PARALLEL, TOOLS)).details;
+    assert.strictEqual(quick.ttftMs, quick.firstOutputMs);
+});
+
+const overloaded = { type: "error", error: { type: "overloaded_error", message: "busy" } };
+const upToFirstCall = anthropicEvents(TWO_CALLS).slice(0, 12);
+
+test("Anthropic: a stream that breaks off is a failure, never half an answer", async () => {
+    const cases = [
+        ["cut", "stream_cut", () => streamResponse(upToFirstCall, { end: "cut" })],
+        ["closed early", "stream_cut", () => streamResponse(upToFirstCall)],
+        ["an error event", "overloaded_error", () => streamResponse([...upToFirstCall, overloaded])],
+        ["a stall", "timeout", (signal) => streamResponse(upToFirstCall, { signal, end: "hang" })],
+    ];
+    for (const [name, code, reply] of cases) {
+        const [p] = stubAnthropic(reply, { timeoutMs: 150 });
+        await assert.rejects(() => p.chat(PARALLEL, TOOLS), (e) => {
+            assert.strictEqual(e.details.errorCode, code, name);
+            assert.strictEqual(e.details.requestId, "req_1", name);
+            return true;
+        }, name);
+    }
+});
+
+test("Anthropic: cut off in a tool call fails; cut off in text is still sent", async () => {
+    const [inCall] = stubAnthropic({ ...TWO_CALLS, stop_reason: "max_tokens" });
+    await assert.rejects(() => inCall.chat(PARALLEL, TOOLS), (e) => e.details.errorCode === "cut_off_tool_call" && e.details.stopReason === "max_tokens");
+
+    const [inText] = stubAnthropic({ content: [{ type: "text", text: "half a sen" }], stop_reason: "max_tokens", usage: {} });
+    const res = await inText.chat(PARALLEL, TOOLS);
+    assert.strictEqual(res.text, "half a sen");
+    assert.strictEqual(res.details.stopReason, "max_tokens");
+});
+
+const geminiChunk = (parts, extra = {}, usageMetadata) => ({
+    candidates: [{ content: { role: "model", parts }, ...extra }], modelVersion: "gemini-x", responseId: "r1", ...(usageMetadata && { usageMetadata }),
+});
+/** One Gemini answer from a stubbed stream. */
+function gemini(events, { end, timeoutMs } = {}) {
+    global.fetch = async (_url, { signal }) => streamResponse(events, { signal, end });
+    return new GeminiProvider({ apiKey: "test", model: "test-model", timeoutMs }).chat(TURN, TOOLS);
+}
+
+test("Gemini: chunks join into one answer, signatures and usage included", async () => {
+    const call = (name, thoughtSignature) => ({ functionCall: { name, args: { amount: 20 } }, ...(thoughtSignature && { thoughtSignature }) });
+    const res = await gemini([
+        geminiChunk([call("createRecord", "SIG")], {}, { promptTokenCount: 50, cachedContentTokenCount: 30 }),
+        geminiChunk([call("createTask")], { finishReason: "STOP" }, { promptTokenCount: 50, candidatesTokenCount: 7, thoughtsTokenCount: 3 }),
+    ]);
+    assert.deepStrictEqual(res.toolCalls.map((t) => [t.name, t.args, t.meta]), [["createRecord", { amount: 20 }, { thoughtSignature: "SIG" }], ["createTask", { amount: 20 }, null]]);
+    assert.deepStrictEqual([res.usage.input, res.usage.cached, res.usage.output, res.usage.reasoning], [50, 30, 10, 3]);
+    assert.strictEqual(res.details.ttftMs, null, "the thinking was hidden, so when it began is unknown");
+    assert.ok(Number.isInteger(res.details.firstOutputMs));
+    assert.deepStrictEqual([res.details.stopReason, res.details.requestId, res.details.servedModel], ["STOP", "r1", "gemini-x"]);
+
+    const text = await gemini([geminiChunk([{ text: "hmm", thought: true }, { text: "Hel" }]), geminiChunk([{ text: "lo" }], { finishReason: "STOP" })]);
+    assert.strictEqual(text.text, "Hello");
+    assert.ok(Number.isInteger(text.details.ttftMs));
+});
+
+test("Gemini: a stream that breaks off is a failure, a blocked prompt is an empty answer", async () => {
+    const half = [geminiChunk([{ functionCall: { name: "createRecord", args: {} } }])];
+    const code = (c) => (e) => e.details.errorCode === c;
+    await assert.rejects(gemini(half), code("stream_cut"));
+    await assert.rejects(gemini(half, { end: "cut" }), code("stream_cut"));
+    await assert.rejects(gemini([...half, { error: { code: 503, status: "UNAVAILABLE", message: "busy" } }]), (e) => Boolean(e.details.errorCode));
+    await assert.rejects(gemini(half, { end: "hang", timeoutMs: 150 }), code("timeout"));
+    assert.strictEqual((await gemini([{ promptFeedback: { blockReason: "SAFETY" } }])).text, null);
+});
+
+test("OpenAI-style: no stream, both times unknown, the rest kept", async () => {
+    let sent;
+    global.fetch = async (_url, opts) => {
+        sent = JSON.parse(opts.body);
+        return ok({ id: "gen-1", model: "served", choices: [{ finish_reason: "stop", message: { content: "done" } }] });
+    };
+    const p = new OpenAICompatibleProvider({ name: "T", model: "m", baseURL: "https://x/v1" });
+    const { details } = await p.chat(TURN, TOOLS);
+    assert.ok(!("stream" in sent));
+    assert.deepStrictEqual(details, { ttftMs: null, firstOutputMs: null, stopReason: "stop", errorCode: null, requestId: "gen-1", servedModel: "served" });
+});
+
+test("a failed stream moves the turn to the next model, and both attempts say what happened", () =>
+    withChain(async () => {
+        agentConfig.llm.tasks.conversation.chain[0] = { provider: "gemini", model: "g" };
+        global.fetch = async (url) => String(url).includes("openrouter")
+            ? ok({ id: "gen-1", choices: [{ message: { content: "from openrouter" } }] })
+            : streamResponse([geminiChunk([{ text: "half" }])]);
+        const meter = startTurn(1);
+        const res = await new ProviderManager({ gemini: "k", openrouter: "k" }).chatWithFallback(TURN, TOOLS, { onResult: (i) => meter.recordResult(i) });
+        assert.strictEqual(res.text, "from openrouter");
+        assert.deepStrictEqual(meter.summary().attempts.map((a) => [a.ok, a.errorCode, a.requestId]), [[false, "stream_cut", "r1"], [true, null, "gen-1"]]);
+    }));
 
 test("a missing key fails the entry, not the whole turn", () => {
     assert.throws(() => new AnthropicProvider({ model: "claude-haiku-4-5" }), /CLAUDE_API_KEY/);

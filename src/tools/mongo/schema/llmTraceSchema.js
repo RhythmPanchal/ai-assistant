@@ -148,7 +148,7 @@ const llmTraceSchema = {
                 latencyMs: { bsonType: ["int", "long"] },
                 errorKind: { bsonType: ["string", "null"] },
                 errorMessage: { bsonType: ["string", "null"] },
-                finishReason: { bsonType: ["string", "null"] },
+                finishReason: { bsonType: ["string", "null"], description: "The attempt's stopReason, in the provider's own word." },
                 // The provider's own response object, clipped. Carries the
                 // finish reason, safety verdicts and the text as it was before
                 // this codebase normalised it — the difference between "the
