@@ -56,9 +56,8 @@ export class AnthropicProvider extends BaseLLMProvider {
     }
 
     /**
-     * Neutral messages -> { system, messages, newest } in the Messages API
-     * shape. `system` is a list of text blocks and `newest` is the last message
-     * the user wrote, or undefined. `asBlocks` also puts plain user text in a
+     * Neutral messages -> { system, messages } in the Messages API shape.
+     * `system` is a list of text blocks. `asBlocks` also puts user text in a
      * block.
      *
      * Exported through the instance for testing; the merging of consecutive
@@ -67,11 +66,10 @@ export class AnthropicProvider extends BaseLLMProvider {
     _split(messages, asBlocks = false) {
         const system = [];
         const out = [];
-        let newest;
 
         for (const msg of messages) {
             if (msg.role === "system") {
-                if (msg.content) system.push(textBlock(msg.content));
+                if (msg.content) system.push(msg.content);
                 continue;
             }
 
@@ -108,46 +106,38 @@ export class AnthropicProvider extends BaseLLMProvider {
             }
 
             if (!msg.content) continue;
-            newest = {
-                role: "user",
-                content: asBlocks || msg.context
-                    ? [msg.context, msg.content].filter(Boolean).map(textBlock)
-                    : String(msg.content),
-            };
-            out.push(newest);
+            out.push({ role: "user", content: asBlocks ? [textBlock(msg.content)] : String(msg.content) });
         }
 
         // The conversation has to open on a user turn. The history fallback can
         // hand us one that opens on an assistant reply.
         while (out.length && out[0].role !== "user") out.shift();
 
-        return { system, messages: out, newest };
+        return { system: textBlocks(system), messages: out };
     }
 
     _request(messages, tools) {
         const withTools = Boolean(tools?.length);
-        const { system, messages: history, newest } = this._split(messages, withTools);
+        const { system, messages: history } = this._split(messages, withTools);
         if (!history.length) throw new Error("[Anthropic] no sendable message");
 
-        for (const block of system.slice(0, 2)) block.cache_control = CACHE;
+        // Of several system blocks, the last holds the clock and is never read back.
+        for (const block of system.length > 1 ? system.slice(0, -1) : system) block.cache_control = CACHE;
 
         const body = { model: this._model, max_tokens: this._maxTokens, messages: history };
         if (system.length) body.system = system;
         if (this._thinking) body.thinking = this._thinking;
         if (withTools) {
-            // The end of the history is read back by the next turn, the end of
-            // the request by the next step. Without tools there is no next step,
-            // so the mark would only cost the 25% write price.
-            const beforeNewest = history[history.indexOf(newest) - 1];
-            for (const msg of [beforeNewest, history.at(-1)]) {
-                if (msg) msg.content.at(-1).cache_control = CACHE;
-            }
+            // The end of the request is read back by the next step. Without tools
+            // there is no next step, so the mark would only cost the 25% write price.
+            history.at(-1).content.at(-1).cache_control = CACHE;
 
             body.tools = tools.map((t) => ({
                 name: t.name,
                 description: t.description,
                 input_schema: t.parameters ?? { type: "object", properties: {} },
             }));
+            body.tools.at(-1).cache_control = CACHE;
         }
         return body;
     }
@@ -236,6 +226,10 @@ function errorCode(err, { timedOut, started }) {
 }
 
 const textBlock = (text) => ({ type: "text", text: String(text) });
+
+// The API puts nothing between blocks. The gap opens the later one, so a block
+// stays the same, and cached, when another is added after it.
+const textBlocks = (texts) => texts.map((text, i) => textBlock(i ? `\n\n${text}` : text));
 
 /** Tool results are objects here and strings on the wire; empty is rejected. */
 function asText(content) {

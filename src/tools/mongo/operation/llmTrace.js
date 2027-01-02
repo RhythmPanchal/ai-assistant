@@ -67,8 +67,6 @@ function slimMessage(message) {
     return {
         role: message?.role ?? "unknown",
         content,
-        // The clock the model saw, which the app adds to the newest user message.
-        context: message?.context ?? null,
         toolName: message?.toolName ?? null,
         toolCalls: Array.isArray(message?.toolCalls)
             ? message.toolCalls.map((call) => ({ name: call.name, args: call.args ?? {} }))

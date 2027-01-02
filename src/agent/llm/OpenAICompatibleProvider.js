@@ -57,7 +57,7 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
                     })),
                 };
             }
-            return { role: msg.role, content: msg.context ? `${msg.context}\n\n${msg.content}` : msg.content };
+            return { role: msg.role, content: msg.content };
         });
         return system ? [{ role: "system", content: system }, ...rest] : rest;
     }

@@ -55,9 +55,7 @@ export class GeminiProvider extends BaseLLMProvider {
             if (msg.role === "system") {
                 system.push(msg.content);
             } else if (msg.role === "user") {
-                const parts = [{ text: msg.content || "" }];
-                if (msg.context) parts.unshift({ text: msg.context });
-                history.push({ role: "user", parts });
+                history.push({ role: "user", parts: [{ text: msg.content || "" }] });
             } else if (msg.role === "assistant") {
                 const parts = [];
                 if (msg.content) parts.push({ text: msg.content });

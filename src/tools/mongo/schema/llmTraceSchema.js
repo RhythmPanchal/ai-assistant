@@ -126,7 +126,6 @@ const llmTraceSchema = {
               properties: {
                 role: { bsonType: "string" },
                 content: { bsonType: ["string", "object", "array", "null"] },
-                context: { bsonType: ["string", "null"], description: "Text the app added before content: the clock." },
                 toolName: { bsonType: ["string", "null"] },
                 toolCalls: { bsonType: ["array", "null"] },
               },
