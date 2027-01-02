@@ -1,7 +1,7 @@
 // Offline: the eval's statistics, scoring, checks, clock and turn reader. No model calls, no database.
 import assert from "node:assert";
 import { atTime, RealDate } from "../eval/clock.js";
-import { binomialCdf, mcnemar, percentile, bootstrap, spread } from "../eval/stats.js";
+import { binomialCdf, mcnemar, percentile, bootstrap, requestStats, spread } from "../eval/stats.js";
 import { scoreRepeat, aggregateCase, caseRows, overall } from "../eval/score.js";
 import { knownBefore, seededPerson } from "../eval/context.js";
 import { checkTools, checkDb, checkBehaviour, deterministic, matches, NO_REPLY } from "../eval/checks.js";
@@ -50,7 +50,7 @@ await test("the report names cache writes, and unpriced cached tokens only when 
     const report = (cacheUnpricedTurns) => render({
         run: { _id: "r", label: "l", caseCount: 0, settings: { repeats: 1 }, fingerprint: {} }, judged: false, cases: [], tags: [], flaky: [], cost: {},
         overall: { score: 1, bySuite: {}, rates: {} },
-        vitals: { latency: {}, llm: {}, tools: {}, perTool: {}, fallbackRepeats: [], tokensPerTurn: { cached: 900, cacheWrite: 70 }, cacheUnpricedTurns },
+        vitals: { latency: {}, llm: {}, tools: {}, requests: requestStats([]), perTool: {}, fallbackRepeats: [], tokensPerTurn: { reasoning: {}, cached: 900, cacheWrite: 70 }, cacheUnpricedTurns },
     });
     assert.match(report(0), /cached 900 \/ cache writes 70/);
     assert.ok(!report(0).includes("no published cache price"));

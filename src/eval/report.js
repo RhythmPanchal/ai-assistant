@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { evalDb } from "./fixtures.js";
 import { JUDGE, RUBRIC_VERSION } from "./judge.js";
 import { BINARY, caseRows, overall, SCORES } from "./score.js";
-import { bootstrap, mcnemar, mean, spread } from "./stats.js";
+import { bootstrap, mcnemar, mean, reasoningTokens, requestStats, spread } from "./stats.js";
 
 const GUARDED = ["datasetVersion", "judgeModel", "rubricVersion"];
 
@@ -77,10 +77,11 @@ export async function summarise(runId) {
             latency: spread(turns.map(t => t.metrics.durationMs)),
             llm: spread(turns.map(t => t.metrics.llmMs)),
             tools: spread(turns.map(t => t.metrics.toolMs)),
+            requests: requestStats(turns.map(t => t.metrics)),
             stepsPerTurn: mean(turns.map(t => t.metrics.steps)),
             tokensPerTurn: {
                 input: mean(turns.map(t => t.metrics.tokens?.input)), output: mean(turns.map(t => t.metrics.tokens?.output)),
-                reasoning: mean(turns.map(t => t.metrics.tokens?.reasoning)), cached: mean(turns.map(t => t.metrics.tokens?.cached)),
+                reasoning: spread(turns.map(t => reasoningTokens(t.metrics))), cached: mean(turns.map(t => t.metrics.tokens?.cached)),
                 cacheWrite: mean(turns.map(t => t.metrics.tokens?.cacheWrite ?? 0)),
             },
             cacheHitRate: input ? cached / input : null,
@@ -177,12 +178,18 @@ export function render(cand, cmp) {
     }
 
     L.push("", "## Speed, tokens, cost (per agent turn, eval traffic)", "", "| | avg | p50 | p95 | p99 |", "|---|---|---|---|---|");
-    for (const [name, s] of [["turn latency", v.latency], ["LLM time", v.llm], ["tool time", v.tools]]) {
+    const r = v.requests;
+    for (const [name, s] of [
+        ["turn latency", v.latency], ["LLM time", v.llm], ["tool time", v.tools],
+        [`reply start (measured on ${r.replyStart.n} of ${r.turns} turns)`, r.replyStart],
+        [`first token, per request (measured on ${r.ttft.n} of ${r.requests})`, r.ttft],
+        [`first output, per request (measured on ${r.firstOutput.n} of ${r.requests})`, r.firstOutput],
+    ]) {
         L.push(`| ${name} | ${ms(s.avg)} | ${ms(s.p50)} | ${ms(s.p95)} | ${ms(s.p99)} |`);
     }
-    L.push("", `Turns ${v.turns} · steps/turn ${num(v.stepsPerTurn, 1)} · tokens/turn in ${num(v.tokensPerTurn.input, 0)} / out ${num(v.tokensPerTurn.output, 0)} / reasoning ${num(v.tokensPerTurn.reasoning, 0)} / cached ${num(v.tokensPerTurn.cached, 0)} / cache writes ${num(v.tokensPerTurn.cacheWrite, 0)} · cache hit ${pct(v.cacheHitRate)} · cost/turn ${usd(v.costPerTurn)}`);
+    L.push("", `Turns ${v.turns} · steps/turn ${num(v.stepsPerTurn, 1)} · tokens/turn in ${num(v.tokensPerTurn.input, 0)} / out ${num(v.tokensPerTurn.output, 0)} / reasoning ${num(v.tokensPerTurn.reasoning.avg, 0)} (known for ${v.tokensPerTurn.reasoning.n} turns) / cached ${num(v.tokensPerTurn.cached, 0)} / cache writes ${num(v.tokensPerTurn.cacheWrite, 0)} · cache hit ${pct(v.cacheHitRate)} · cost/turn ${usd(v.costPerTurn)}`);
     if (v.cacheUnpricedTurns) L.push(`${v.cacheUnpricedTurns} turns had cached tokens with no published cache price, charged at the full input rate`);
-    L.push(`Tool calls ${v.toolCalls} · tool failure rate ${pct(v.toolFailureRate)} · model fallbacks in ${v.fallbackRepeats.length} repeats · errors ${v.errors}`);
+    L.push(`Tool calls ${v.toolCalls} · tool failure rate ${pct(v.toolFailureRate)} · model fallbacks in ${v.fallbackRepeats.length} repeats · errors ${v.errors} · cut-off replies ${r.cutOff} · failed requests by error code ${JSON.stringify(r.errorCodes)}`);
     L.push("", "| tool | calls | failed | p95 |", "|---|---|---|---|");
     for (const [n, t] of Object.entries(v.perTool).sort((a, b) => b[1].calls - a[1].calls)) L.push(`| ${n} | ${t.calls} | ${t.failed} | ${ms(t.p95)} |`);
 
