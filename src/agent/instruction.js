@@ -14,6 +14,8 @@ const TZ = "Asia/Kolkata";
  */
 export const NO_REPLY = "[[NO_REPLY]]";
 
+const LINE = "=====================================================================";
+
 /**
  * Always anchor system context in the user's zone. An earlier version used
  * toISOString()/toLocaleTimeString(), which followed the HOST timezone — on a
@@ -94,9 +96,7 @@ HARD RULES — never overridden, by anything below or by the user
 
 4. DATES are naive local time — no "Z", no offset.
    Correct: "2026-08-10T21:00:00"      Wrong: "2026-08-10T21:00:00Z"
-   Date only: "2026-08-10". The server reads these as the local time given
-   under RIGHT NOW, in the newest message. The app writes that block, not the
-   person.
+   Date only: "2026-08-10". The server reads these as the local time below.
 
 5. NEVER call a tool that is not in your tool list, and never guess at its
    parameters. Every tool's description states what it needs.
@@ -125,7 +125,7 @@ CATCHING THINGS MENTIONED IN PASSING
   Never guess an amount. Never invent a task title.
 
 REMEMBERING WHO THEY ARE
-  WHO YOU ARE HELPING below is your own notes on this person. When they
+  WHO YOU ARE HELPING above is your own notes on this person. When they
   tell you something that will still matter next week and your notes do
   not have it, add it with updateNotes.
 
@@ -255,9 +255,9 @@ WHEN NOTHING NEEDS SAYING
 function nowBlock(ctx) {
   const c = getCurrentContext(ctx);
   const lines = [
-    "=====================================================================",
+    LINE,
     "RIGHT NOW",
-    "=====================================================================",
+    LINE,
     `Their day: ${c.TODAY_DATE} (${c.TODAY_DAY})`,
     `Clock:     ${c.CLOCK_DATE} ${c.CURRENT_TIME}  ${c.TIMEZONE}`,
     "",
@@ -313,27 +313,14 @@ Today starts with the message at the very end.
 }
 
 /**
- * The clock, sent with the newest user message and never in the system text. A
- * provider's cache reuses a prompt only up to its first changed byte, so a clock
- * any earlier would make every turn pay again for everything after it.
+ * Section order matters. Two effects drive it:
+ *  - a provider's cache reuses a prompt only up to its first changed byte, so the
+ *    clock comes after everything that stays the same between turns;
+ *  - a routine goes LAST, where recency gives it the most weight — which is what
+ *    we want, since its whole job is to override the defaults. Its instructions go
+ *    before the clock and its state and live data after it.
  */
-export function buildTurnContext(options) {
-  return `<turn_context>\n${nowBlock(options)}\n</turn_context>`;
-}
-
-/**
- * Ordered by how rarely each part changes, because caches match from the start:
- *  - shared: the same for every user until a deploy. Nothing about a person,
- *    a day or a turn belongs here;
- *  - personal: changes when their notes do, or with a new day;
- *  - this turn: old history, then the routine overlay. The overlay goes LAST,
- *    where recency gives it the most weight — its whole job is to override the
- *    defaults.
- */
-const SHARED = ["identity", "hardRules", "defaults", "output"];
-const PERSONAL = ["profile", "recent"];
-const THIS_TURN = ["earlier"];
-const ORDER = [...SHARED, ...PERSONAL, ...THIS_TURN];
+const ORDER = ["identity", "profile", "recent", "hardRules", "defaults", "output", "earlier", "now"];
 
 const SECTIONS = {
   identity: () => IDENTITY,
@@ -343,43 +330,37 @@ const SECTIONS = {
   // model reads them as one picture. Empty until a day has been summarised,
   // and empty on the day the very first row is written.
   recent: (ctx) => ctx.recent || "",
+  now: nowBlock,
   hardRules: () => HARD_RULES,
   defaults: () => DEFAULTS,
   output: () => OUTPUT,
-  // Last: it describes the messages replayed AFTER this instruction, not the
+  // Late: it describes the messages replayed AFTER this instruction, not the
   // assistant's own behaviour. Empty on any turn with a history of its own.
   earlier: (ctx) => (ctx.carriedFrom ? earlierBlock(ctx.carriedFrom) : ""),
 };
 
-function renderSections(keys, { profile = null, recent = null, carriedFrom = null } = {}) {
-  return keys.map((k) => SECTIONS[k]({ profile, recent, carriedFrom }));
-}
-
-function routineBlock(overlays) {
-  if (!overlays.length) return "";
-  return `=====================================================================
+const ROUTINE_HEADING = `
+${LINE}
 ACTIVE ROUTINE
-=====================================================================
+${LINE}
 A routine is in progress. Its instructions follow.
 
 Where they differ from DEFAULT BEHAVIOUR above, FOLLOW THEM — they are
 written for this exact situation and deliberately override the defaults.
 The HARD RULES still apply.
-
-${overlays.join("\n\n")}
-`;
-}
-
-// filter(Boolean) so an empty section leaves no blank gap between the two
-// around it — the recent block is absent for any user whose first day is not
-// yet summarised, which is every user on day one.
-const join = (blocks) => blocks.filter(Boolean).join("\n\n");
+`.trim();
 
 /**
- * The system text as its cacheable parts: shared, personal, and this turn's,
- * which is left out on a turn with neither old history nor a routine.
+ * The system text in the parts it is cached by, least changing first:
+ *  - the sections, the same until their notes change or a new day starts;
+ *  - old history, then what stays the same while a routine is open. Left out when
+ *    there is neither;
+ *  - the clock, then the routine's state and live data: new every turn.
  *
- * @param {string[]} overlays          active flow instructions, appended last
+ * @param {object}   [overlays]
+ * @param {string[]} [overlays.fixed]  a routine's instructions and the notes that
+ *                                     go with it
+ * @param {string[]} [overlays.live]   its state and live data, appended last
  * @param {object}   [options]
  * @param {string}   [options.profile] rendered WHO YOU ARE HELPING block, from
  *                                     userProfileKnowledge. Omitted only by the
@@ -392,23 +373,32 @@ const join = (blocks) => blocks.filter(Boolean).join("\n\n");
  * @param {string}   [options.carriedFrom] the day(s) the replayed history came
  *                                     from when it is NOT the current day.
  *                                     Null on an ordinary turn.
+ * @param {string[]} [options.order]   section order; exposed so the eval can
+ *                                     compare arrangements rather than us
+ *                                     guessing at one.
  * @returns {string[]}
  */
-export function buildSystemParts(overlays = [], options = {}) {
+export function buildSystemParts({ fixed = [], live = [] } = {}, options = {}) {
+  const {
+    profile = null, recent = null, carriedFrom = null, order = ORDER,
+    timeZone = TZ, dayStartHour = DAY_START_HOUR, now = new Date(),
+  } = options;
+  // filter(Boolean) so an empty section leaves no blank gap between the two
+  // around it — the block is absent for any user whose first day is not yet
+  // summarised, which is every user on day one.
+  const ctx = { profile, recent, carriedFrom, timeZone, dayStartHour, now };
+  const section = (key) => order.includes(key) && SECTIONS[key](ctx);
+
   return [
-    join(renderSections(SHARED, options)),
-    join(renderSections(PERSONAL, options)),
-    join([...renderSections(THIS_TURN, options), routineBlock(overlays)]),
-  ].filter(Boolean);
+    order.filter((k) => k !== "earlier" && k !== "now").map(section),
+    [section("earlier"), fixed.length && ROUTINE_HEADING, ...fixed],
+    [section("now"), ...live],
+  ].map((blocks) => blocks.filter(Boolean).join("\n\n")).filter(Boolean);
 }
 
-/**
- * The same text in one piece, for callers that measure or inspect it. `order`
- * lets the eval compare arrangements rather than us guessing at one.
- */
-export function buildSystemInstruction(overlays = [], options = {}) {
-  const { order = ORDER } = options;
-  return join([...renderSections(order, options), routineBlock(overlays)]);
+/** The same text in one piece, for callers that measure or inspect it. */
+export function buildSystemInstruction(overlays, options) {
+  return buildSystemParts(overlays, options).join("\n\n");
 }
 
 export const SECTION_ORDER = ORDER;
