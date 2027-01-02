@@ -11,6 +11,7 @@
  */
 import "dotenv/config";
 import assert from "node:assert";
+import { MongoClient } from "mongodb";
 
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
@@ -183,6 +184,35 @@ test("the two-strike rule survives, and a correction is not a strike", () => {
         "closing a task is step 1 of the routine — counting it as a strike would end the routine");
     assert.match(flowStateBlock({ flowType: "goodMorning", scratchpad: { unrelatedReplies: 1 } }),
         /unrelatedReplies so far: 1/);
+});
+
+test("a day already locked in is shown and asked about, never closed on the opening message", async () => {
+    const i = goodMorningFlow.instruction.replace(/\s+/g, " ");
+    assert.match(i, /never ends on your opening message, and that message is always sent: never answer the morning trigger with \[\[NO_REPLY\]\]/);
+    const locked = i.slice(i.indexOf("IF TODAY'S SCHEDULE IS ALREADY LOCKED IN"), i.indexOf("STEP 3 — BUILD THE DAY"));
+    assert.match(locked, /worst OVERDUE tasks.*one line per slot.*asking if they want any changes\. Do not call completeFlow with it/);
+    assert.match(locked, /Nothing to change -> completeFlow, reason "done"/);
+
+    const cursor = { sort: () => cursor, limit: () => cursor, project: () => cursor, toArray: async () => [] };
+    const schedule = { slots: [{ slotId: "slot_1", startTime: "10:00", endTime: "12:00", title: "Deck" }] };
+    const { connect, db } = MongoClient.prototype;
+    MongoClient.prototype.connect = async function () { return this; };
+    MongoClient.prototype.db = () => ({ collection: () => ({ find: () => cursor, findOne: async () => schedule }) });
+    try {
+        const live = await goodMorningFlow.buildContext(1);
+        assert.match(live, /ALREADY LOCKED IN \(1 slots\)[^]*slot_1 10:00-12:00 Deck/);
+        assert.match(live, /stays open until they answer/);
+        assert.doesNotMatch(live, /close the routine/);
+    } finally {
+        Object.assign(MongoClient.prototype, { connect, db });
+    }
+});
+
+test("the morning routine still closes when approved, skipped or ignored twice", () => {
+    const i = goodMorningFlow.instruction.replace(/\s+/g, " ");
+    assert.match(i, /Only after they explicitly approve\. Call insertSchedule.*call completeFlow with flowType "goodMorning", reason "done"/);
+    assert.match(i, /"skip it" — call completeFlow with reason "skipped" and insert nothing/);
+    assert.match(i, /SECOND unrelated message.*completeFlow with flowType "goodMorning", reason "skipped"/);
 });
 
 // ── overlay assembly ─────────────────────────────────────────────────────────
