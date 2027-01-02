@@ -25,7 +25,7 @@ function deltas(block) {
 
 /**
  * Events as a server-sent event response, for any provider. A number in the list
- * is a pause in ms. \`end\` is how the connection finishes: "close", "cut"
+ * is a pause in ms. `end` is how the connection finishes: "close", "cut"
  * (dropped) or "hang" (silent until the caller's own limit aborts it).
  */
 export function streamResponse(events, { signal, end = "close" } = {}) {
