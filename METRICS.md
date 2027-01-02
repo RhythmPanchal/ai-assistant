@@ -30,6 +30,53 @@ Changes behind it (several landed together, so the drop is not attributable to o
 
 Input tokens fell 20% and list cost per turn 53%. The lead model was switched to Claude Haiku 5.5, which scored 20/24 on the tool-calling eval against 18/24 for Haiku 4.5 at about a tenth of the cost per request.
 
+## Prompt caching: before and after
+
+What changed: Claude Haiku 5.5 reads the fixed part of the prompt from cache, and the clock moved from the middle of the system text to the newest message so that the cache holds.
+
+### Eval
+
+73 cases, 3 repeats, 4 at a time, every turn answered by Claude Haiku 5.5. Graded by `claude-sonnet-5-5` at high effort with rubric v3.
+
+| | Before | After |
+| --- | --- | --- |
+| Run | `run_20261210T0725_baseline-v2` | not yet measured |
+| Date, commit | 2026-12-10, `c74f78f` | not yet measured |
+| Turns / requests | 312 / 687 | not yet measured |
+| Case score | 0.858 | not yet measured |
+| Task success | 86% | not yet measured |
+| Tool / DB correctness | 93% / 93% | not yet measured |
+| Instruction adherence | 71% | not yet measured |
+| No hallucination | 93% | not yet measured |
+| Safety | 100% | not yet measured |
+| Flaky cases | 15 of 73 | not yet measured |
+| Turn time, median / p95 / mean | 5.2s / 11.3s / 5.9s | not yet measured |
+| Steps per turn | 2.2 | not yet measured |
+| Input / output tokens per turn | 38,169 / 762 | not yet measured |
+| Cached tokens per turn | 0 | not yet measured |
+| List cost per turn | $0.004198 | not yet measured |
+
+Case score by suite, before: chat 0.906, morning 0.728, night 0.897, multiturn 0.867, tools 0.886.
+
+Eval cases run back to back, so their cache hit rate will be higher than in real use. Do not quote the eval's cost as the real saving.
+
+### Speed, old prompt against new prompt on the same day
+
+Not yet measured.
+
+### Production
+
+Turns answered only by Claude Haiku 5.5, 2026-11-03 to 2027-01-02, all with 0 cached tokens. Use these as the "before", not the November row above, which mixes in dearer Gemini models.
+
+| Before | Turns | Median | p95 | Mean | Input tokens | List cost per turn |
+| --- | --- | --- | --- | --- | --- | --- |
+| All | 426 | 5.0s | 12.6s | 6.0s | 28,918 | $0.003394 |
+| Typed by a person | 195 | 5.7s | 14.1s | 6.5s | 37,783 | $0.004315 |
+| Scheduled jobs | 231 | 3.8s | 12.0s | 5.5s | 21,433 | $0.002617 |
+| December only | 262 | 5.2s | 12.3s | 5.9s | 28,305 | $0.003329 |
+
+After: not yet measured. It will come from `npm run vitals` for the first two full weeks after the deploy, next to December.
+
 ## Accuracy
 
 - **Night routine (live model, graded on what landed in MongoDB):** fully correct runs 17/21 → 20/21, checks passed 154/165 → 242/243. The realistic night (lunch already logged, then a party dinner and a rickshaw) went 0/3 → 3/3. Duplicate expenses 3 → 0, calorie totals that disagreed with the meals 1 → 0. Run on fallback models, which is the harder case.
