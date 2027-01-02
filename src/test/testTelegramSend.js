@@ -31,7 +31,7 @@ globalThis.fetch = async (url, init) => {
     return { json: async () => nextResponse(body) };
 };
 
-const { sendMessage, editMessage, startTyping } = await import("../tools/telegram/sendMessage.js");
+const { sendMessage, editMessage, startTyping, setMessageReaction } = await import("../tools/telegram/sendMessage.js");
 
 const reset = () => { calls.length = 0; };
 const sends = () => calls.filter(c => c.method === "sendMessage");
@@ -204,6 +204,35 @@ typing.stop();
 // No placeholder message is ever posted — that is the whole point of the change.
 ok("startTyping posts nothing to the transcript",
     calls.every(c => c.method !== "sendMessage"));
+
+// --------------------------------------------------------------- reactions --
+
+reset();
+const accepted = await setMessageReaction(123, 55, "\u2764");
+ok("a reaction is one setMessageReaction call", calls.length === 1 && calls[0].method === "setMessageReaction");
+ok("it names the message and carries one emoji",
+    JSON.stringify(calls[0].body) === JSON.stringify({
+        chat_id: 123, message_id: 55, reaction: [{ type: "emoji", emoji: "\u2764" }],
+    }),
+    JSON.stringify(calls[0].body));
+ok("an accepted reaction reports true", accepted === true);
+
+reset();
+nextResponse = () => ({ ok: false, error_code: 400, description: "Bad Request: REACTION_INVALID" });
+ok("a refused reaction reports false", await setMessageReaction(123, 55, "\u2764") === false);
+ok("and is not retried", calls.length === 1, `got ${calls.length}`);
+
+const warnings = [];
+const realWarn = console.warn;
+console.warn = (...args) => warnings.push(args.join(" "));
+nextResponse = () => { throw new Error(`fetch failed: https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/x`); };
+ok("a network failure reports false instead of throwing", await setMessageReaction(123, 55, "\u2764") === false);
+console.warn = realWarn;
+ok("and the token stays out of the log",
+    warnings.length === 1 && !warnings[0].includes(process.env.TELEGRAM_BOT_TOKEN),
+    "the warning is missing or contains the token");
+
+nextResponse = () => ({ ok: true, result: { message_id: 1 } });
 
 // ------------------------------------------------------------------ report --
 

@@ -4,17 +4,18 @@ import { GeminiProvider } from "./GeminiProvider.js";
 import { OpenAICompatibleProvider } from "./OpenAICompatibleProvider.js";
 import { classifyQuotaError } from "./usageMeter.js";
 
-// Each factory takes (apiKey, model). `model` lets one provider appear several
-// times in a chain under different models — the thing that makes per-model
-// quota buckets addressable.
+// Each factory takes (apiKey, model, options). `model` lets one provider appear
+// several times in a chain under different models — the thing that makes
+// per-model quota buckets addressable.
 const PROVIDER_FACTORIES = {
     // CLAUDE_API_KEY, not ANTHROPIC_API_KEY: every other provider here is named
     // after the model family rather than the company, and the SDK would pick up
     // ANTHROPIC_API_KEY on its own, hiding a missing key behind the ambient one.
-    anthropic: (apiKey, model) =>
+    anthropic: (apiKey, model, options) =>
         new AnthropicProvider({
             model: model || agentConfig.llm.models.anthropic,
             apiKey: apiKey || process.env.CLAUDE_API_KEY,
+            ...options,
         }),
 
     gemini: (apiKey, model) =>
@@ -65,11 +66,14 @@ export function listProviders() {
     return Object.keys(PROVIDER_FACTORIES);
 }
 
-/** Build one provider. Throws if it has no usable API key. */
-export function createProvider(name, apiKey, model) {
+/**
+ * Build one provider. Throws if it has no usable API key.
+ * `options` are extra constructor fields; only the Anthropic provider takes any.
+ */
+export function createProvider(name, apiKey, model, options) {
     const factory = PROVIDER_FACTORIES[name];
     if (!factory) throw new Error(`Unknown provider "${name}". Known: ${listProviders().join(", ")}`);
-    return factory(apiKey, model);
+    return factory(apiKey, model, options);
 }
 
 /** Ordered [{provider, model}] for a task. Unknown tasks use the default. */

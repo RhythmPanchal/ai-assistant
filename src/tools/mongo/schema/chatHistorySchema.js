@@ -56,6 +56,15 @@ const chatHistorySchema = {
             bsonType: ["int", "long", "null"],
             description: "How long this tool call took, in ms"
           },
+          // Only on the user's message, and only when one was shown.
+          reaction: {
+            bsonType: "object",
+            description: "The emoji the assistant reacted to this message with",
+            properties: {
+              emoji: { bsonType: "string" },
+              at: { bsonType: "date" }
+            }
+          },
           timestamp: {
             bsonType: "date",
             description: "Exact time this message was created"
@@ -232,6 +241,12 @@ export class ConversationBuilder {
       ...(Number.isFinite(durationMs) ? { durationMs } : {}),
       timestamp: new Date(),
     });
+    return this;
+  }
+
+  /** Put the shown reaction, { emoji, at }, on the user's message. */
+  setReaction(reaction) {
+    this.messages.find(m => m.role === "user").reaction = reaction;
     return this;
   }
 

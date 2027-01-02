@@ -8,6 +8,8 @@ const TELEGRAM_API = `https://api.telegram.org/bot${TELEGRAM_TOKEN}`;
 // so chunks after the first are spaced. Well under the limit, invisible to read.
 const CHUNK_GAP_MS = 400;
 
+const REACTION_TIMEOUT_MS = 3000;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -247,6 +249,32 @@ export async function editMessage(chatId, messageId, text, options = {}) {
         }),
     });
     return await fallback.json();
+}
+
+/**
+ * Put one emoji reaction on a message. Returns whether Telegram accepted it;
+ * never throws.
+ */
+export async function setMessageReaction(chatId, messageId, emoji) {
+    try {
+        const response = await fetch(`${TELEGRAM_API}/setMessageReaction`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                chat_id: chatId,
+                message_id: messageId,
+                reaction: [{ type: "emoji", emoji }],
+            }),
+            signal: AbortSignal.timeout(REACTION_TIMEOUT_MS),
+        });
+        const data = await response.json();
+        if (!data.ok) console.warn(`[setMessageReaction] Telegram refused (${data.error_code}): ${data.description}`);
+        return data.ok === true;
+    } catch (err) {
+        // The name only: a fetch error's message can carry the URL, and with it the token.
+        console.warn("[setMessageReaction] failed:", err.name);
+        return false;
+    }
 }
 
 export async function answerCallbackQuery(callbackQueryId, text = "") {

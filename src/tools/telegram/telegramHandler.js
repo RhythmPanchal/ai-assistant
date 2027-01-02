@@ -1,8 +1,9 @@
 import { runAgent } from "../../agent/agent.js";
+import { startReaction } from "../../agent/reaction.js";
 import { resolveUserByChannel } from "../../identity/userManager.js";
 import { runWithUserContext } from "../../identity/userContext.js";
 import { NO_REPLY } from "../../agent/instruction.js";
-import { sendMessage, editMessage, startTyping, answerCallbackQuery } from "./sendMessage.js";
+import { sendMessage, editMessage, startTyping, answerCallbackQuery, setMessageReaction } from "./sendMessage.js";
 import { buildTurnFooter } from "./turnFooter.js";
 import { getUserProfile } from "../../identity/userManager.js";
 import { dismissCallbackHandler } from "../../connectors/oauth/dismissCallbackHandler.js";
@@ -132,6 +133,18 @@ export async function handleCallbackQuery(callbackQuery) {
   await answerCallbackQuery(callbackQueryId);
 }
 
+/**
+ * Start the reaction to a message. Null for what is never reacted to: commands,
+ * and messages with no sender.
+ *
+ * Does not resolve the user. That would use up the isNew flag, and a new user
+ * would never be onboarded.
+ */
+function reactToTelegramMessage({ chat, message_id, from, text }) {
+  if (!from?.id || isStartCommand(text) || isLoginCommand(text)) return null;
+  return startReaction(text, (emoji) => setMessageReaction(chat.id, message_id, emoji));
+}
+
 export async function handleTelegramMessage(message) {
   // chatId is the ADDRESS replies go to. It is NOT the identity: in a group
   // it is the group's id, shared by everyone in it.
@@ -149,6 +162,7 @@ export async function handleTelegramMessage(message) {
   // Telegram's native "typing…" badge, nothing in the transcript. See
   // startTyping for why the "Processing..." placeholder was removed.
   const typing = startTyping(chatId);
+  const reaction = reactToTelegramMessage(message);
 
   try {
     // from.id, never chat.id — see resolveUserByChannel.
@@ -204,7 +218,7 @@ export async function handleTelegramMessage(message) {
     // every query underneath — reads userId from here instead of being told it.
     const { text: reply, metrics } = await runWithUserContext(
       { userId, channel: "telegram", address: chatId },
-      () => runAgent(userId, text)
+      () => runAgent(userId, text, "telegram", null, { reaction })
     );
     console.log("RUN AGENT COMPLETED WITH THIS REPLY");
 
