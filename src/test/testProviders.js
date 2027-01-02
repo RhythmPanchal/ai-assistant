@@ -253,7 +253,7 @@ const PARALLEL = [
 test("lifts the system prompt out of messages into a top-level parameter", async () => {
     const [p, seen] = stubAnthropic();
     await p.chat(PARALLEL, TOOLS);
-    assert.strictEqual(seen.body.system, "you are rasmalai");
+    assert.deepStrictEqual(seen.body.system, [{ type: "text", text: "you are rasmalai", cache_control: { type: "ephemeral" } }]);
     assert.ok(!seen.body.messages.some((m) => m.role === "system"), "system must not stay a message");
 });
 
@@ -274,7 +274,7 @@ test("never merges a tool result into a real user message", async () => {
     const [p, seen] = stubAnthropic();
     await p.chat([...PARALLEL, { role: "user", content: "thanks" }], TOOLS);
     const last = seen.body.messages.at(-1);
-    assert.strictEqual(last.content, "thanks", "a later user message stays its own turn");
+    assert.deepStrictEqual(last.content.map((b) => b.text), ["thanks"], "a later user message stays its own turn");
 });
 
 test("sends assistant text and tool calls as one block list", async () => {
@@ -316,6 +316,61 @@ test("leaves thinking out of the request unless it is asked for", async () => {
     const [quick, asked] = stubAnthropic(ANTHROPIC_REPLY, { thinking: { type: "disabled" }, maxTokens: 16 });
     await quick.chat([{ role: "user", content: "hi" }]);
     assert.deepStrictEqual(asked.body, { ...plain, max_tokens: 16, thinking: { type: "disabled" } });
+});
+
+/** Where the cache marks are: "s0" a system block, "m2.1" the second block of the third message. */
+const marks = ({ system = [], messages }) => [
+    ...system.flatMap((b, i) => (b.cache_control ? [`s${i}`] : [])),
+    ...messages.flatMap((m, i) => (Array.isArray(m.content) ? m.content.flatMap((b, j) => (b.cache_control ? [`m${i}.${j}`] : [])) : [])),
+];
+const unmarked = (value) => JSON.parse(JSON.stringify(value, (k, v) => (k === "cache_control" ? undefined : v)));
+const step = (i, calls = 1) => {
+    const ids = Array.from({ length: calls }, (_, n) => `c${i}_${n}`);
+    return [
+        { role: "assistant", content: null, toolCalls: ids.map((id) => ({ id, name: "createRecord", args: {} })) },
+        ...ids.map((toolCallId) => ({ role: "tool_result", toolCallId, toolName: "createRecord", content: { success: true } })),
+    ];
+};
+
+test("an agent turn marks the rules, the profile, the history and the last message", async () => {
+    const [p, seen] = stubAnthropic();
+    await p.chat(TURN, TOOLS);
+    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m1.0", "m2.1"]);
+    assert.deepStrictEqual(seen.body.messages[2].content.map((b) => b.text), ["<turn_context>clock</turn_context>", "what's due today?"]);
+
+    await p.chat([...TURN.slice(0, 2), TURN.at(-1)], TOOLS);
+    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m0.1"], "no history, no history mark");
+});
+
+test("step 2 repeats step 1's request exactly, and marks its own end", async () => {
+    const [p, seen] = stubAnthropic();
+    await p.chat(TURN, TOOLS);
+    const first = unmarked(seen.body);
+    await p.chat([...TURN, ...step(1, 2)], TOOLS);
+    const second = unmarked(seen.body);
+    assert.deepStrictEqual(second.messages.slice(0, first.messages.length), first.messages);
+    assert.deepStrictEqual([second.system, second.tools], [first.system, first.tools]);
+    assert.deepStrictEqual(marks(seen.body), ["s0", "s1", "m1.0", "m4.1"]);
+});
+
+test("never more than four marks, none on an empty block", async () => {
+    const [p, seen] = stubAnthropic();
+    const messages = [TURN[0], TURN[1], { role: "system", content: "routine\n\nskill" }, { role: "system", content: "" }, ...TURN.slice(2)];
+    for (let i = 0; i < 20; i++) {
+        messages.push(...step(i, 1 + (i % 4)));
+        await p.chat(messages, TOOLS);
+        assert.strictEqual(marks(seen.body).length, 4, `step ${i}`);
+        for (const b of [...seen.body.system, ...seen.body.messages.flatMap((m) => m.content)]) {
+            if (b.cache_control) assert.ok(b.text ?? b.content ?? b.name);
+        }
+    }
+});
+
+test("without tools only the instruction is marked", async () => {
+    const [p, seen] = stubAnthropic();
+    await p.chat([{ role: "system", content: "summarise" }, { role: "user", content: "the day" }]);
+    assert.deepStrictEqual(marks(seen.body), ["s0"]);
+    assert.deepStrictEqual(seen.body.messages, [{ role: "user", content: "the day" }]);
 });
 
 test("createProvider hands its options to the Anthropic provider", async () => {

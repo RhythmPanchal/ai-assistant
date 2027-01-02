@@ -7,6 +7,10 @@ const DEFAULT_TIMEOUT_MS = 60000;
 // reply, small enough that a runaway generation cannot hold the turn open.
 const DEFAULT_MAX_TOKENS = 8192;
 
+// Marks a block as the end of a cached prefix, kept 5 minutes from its last
+// read. The API takes at most four marks per request.
+const CACHE = { type: "ephemeral" };
+
 /**
  * Claude, through the official SDK.
  *
@@ -51,18 +55,22 @@ export class AnthropicProvider extends BaseLLMProvider {
     }
 
     /**
-     * Neutral messages -> { system, messages } in the Messages API shape.
+     * Neutral messages -> { system, messages, newest } in the Messages API
+     * shape. `system` is a list of text blocks and `newest` is the last message
+     * the user wrote, or undefined. `asBlocks` also puts plain user text in a
+     * block.
      *
      * Exported through the instance for testing; the merging of consecutive
      * tool results is the part worth pinning.
      */
-    _split(messages) {
+    _split(messages, asBlocks = false) {
         const system = [];
         const out = [];
+        let newest;
 
         for (const msg of messages) {
             if (msg.role === "system") {
-                if (msg.content) system.push(String(msg.content));
+                if (msg.content) system.push(textBlock(msg.content));
                 continue;
             }
 
@@ -89,7 +97,7 @@ export class AnthropicProvider extends BaseLLMProvider {
 
             if (msg.role === "assistant") {
                 const blocks = [];
-                if (msg.content) blocks.push({ type: "text", text: String(msg.content) });
+                if (msg.content) blocks.push(textBlock(msg.content));
                 for (const tc of msg.toolCalls ?? []) {
                     blocks.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.args ?? {} });
                 }
@@ -99,36 +107,52 @@ export class AnthropicProvider extends BaseLLMProvider {
             }
 
             if (!msg.content) continue;
-            const text = String(msg.content);
-            out.push({
+            newest = {
                 role: "user",
-                content: msg.context
-                    ? [{ type: "text", text: msg.context }, { type: "text", text }]
-                    : text,
-            });
+                content: asBlocks || msg.context
+                    ? [msg.context, msg.content].filter(Boolean).map(textBlock)
+                    : String(msg.content),
+            };
+            out.push(newest);
         }
 
         // The conversation has to open on a user turn. The history fallback can
         // hand us one that opens on an assistant reply.
         while (out.length && out[0].role !== "user") out.shift();
 
-        return { system: system.join("\n\n") || undefined, messages: out };
+        return { system, messages: out, newest };
     }
 
-    async chat(messages, tools) {
-        const { system, messages: history } = this._split(messages);
+    _request(messages, tools) {
+        const withTools = Boolean(tools?.length);
+        const { system, messages: history, newest } = this._split(messages, withTools);
         if (!history.length) throw new Error("[Anthropic] no sendable message");
 
+        for (const block of system.slice(0, 2)) block.cache_control = CACHE;
+
         const body = { model: this._model, max_tokens: this._maxTokens, messages: history };
-        if (system) body.system = system;
+        if (system.length) body.system = system;
         if (this._thinking) body.thinking = this._thinking;
-        if (tools?.length) {
+        if (withTools) {
+            // The end of the history is read back by the next turn, the end of
+            // the request by the next step. Without tools there is no next step,
+            // so the mark would only cost the 25% write price.
+            const beforeNewest = history[history.indexOf(newest) - 1];
+            for (const msg of [beforeNewest, history.at(-1)]) {
+                if (msg) msg.content.at(-1).cache_control = CACHE;
+            }
+
             body.tools = tools.map((t) => ({
                 name: t.name,
                 description: t.description,
                 input_schema: t.parameters ?? { type: "object", properties: {} },
             }));
         }
+        return body;
+    }
+
+    async chat(messages, tools) {
+        const body = this._request(messages, tools);
 
         let res;
         try {
@@ -165,6 +189,8 @@ export class AnthropicProvider extends BaseLLMProvider {
         });
     }
 }
+
+const textBlock = (text) => ({ type: "text", text: String(text) });
 
 /** Tool results are objects here and strings on the wire; empty is rejected. */
 function asText(content) {
