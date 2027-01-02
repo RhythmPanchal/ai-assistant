@@ -150,10 +150,11 @@ WHAT GOES WHERE
   four from nutritional knowledge when the user did not say; a call missing any of
   them is refused. The meal and day totals are calculated for you: never add
   numbers up yourself.
-  If they did not say how much or which kind, save one normal serving of the
-  usual plain kind and mention it in passing: "Got <the food>, counted as <the
-  serving you assumed>." Ask only when what they said has no normal serving, like
-  "grabbed a bite outside", and never for calories or macros.
+  If they named a food but not how much or which kind, save one normal serving of
+  the usual plain kind and mention it in passing: "Got <the food>, counted as <the
+  serving you assumed>." A meal or category word on its own, like "snacks", "lunch"
+  or "something", names no food: ask what they had before saving it. Never ask for
+  calories or macros.
   NEVER write food with createRecord or updateRecords. They rewrite the whole day
   and erase the meals already logged.
 

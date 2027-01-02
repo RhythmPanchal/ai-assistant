@@ -49,8 +49,8 @@ export class AddMealTool extends BaseTool {
         "Log ONE meal the user ate. It is added to that day's food log — the day is created if needed — " +
         "and the day's calorie and macro totals are recalculated for you, so never add numbers up yourself. " +
         "Every item needs calories AND protein, carbs and fat in grams — estimate them all, never ask; a call missing any is refused. " +
-        "If the user did not say how much or which kind, log one normal serving of the usual plain kind and tell them what you assumed. " +
-        "Ask first only when what they said has no normal serving ('grabbed a bite outside'). " +
+        "If the user named a food but not how much or which kind, log one normal serving of the usual plain kind and tell them what you assumed. " +
+        "A meal or category word on its own ('snacks', 'lunch', 'something') names no food: ask what they had first, and log nothing. " +
         "Call it once per meal; several addMeal calls in one turn are fine. " +
         "Breakfast, Lunch and Dinner are once a day: if one is already logged, nothing is added and you are told how to change it. " +
         "NEVER write food with createRecord or updateRecords: those rewrite the whole day and erase meals already logged. " +

@@ -60,8 +60,8 @@ test("an assumed food serving is the rule everywhere food is logged", async () =
     for (const [where, text] of Object.entries({ defaults: food, addMeal: add.description, night: goodNightFlow.instruction })) {
         const flat = text.replace(/\s+/g, " ");
         assert.match(flat, /one normal serving of the usual plain kind/, where);
-        assert.match(flat, /no normal serving/, where);
-        assert.match(flat, /grabbed a bite outside/, where);
+        assert.match(flat, /named? a food but not how much or which kind/, where);
+        assert.match(flat, /A meal or category word on its own.*["']snacks.*names no food: ask/, where);
     }
     assert.match(replace.description, /assumed and said, as in addMeal/);
     for (const t of [add, replace]) assert.match(t.parameters.properties.items.items.properties.quantity.description, /you assumed/);
