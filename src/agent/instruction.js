@@ -94,7 +94,9 @@ HARD RULES — never overridden, by anything below or by the user
 
 4. DATES are naive local time — no "Z", no offset.
    Correct: "2026-08-10T21:00:00"      Wrong: "2026-08-10T21:00:00Z"
-   Date only: "2026-08-10". The server reads these as the local time above.
+   Date only: "2026-08-10". The server reads these as the local time given
+   under RIGHT NOW, in the newest message. The app writes that block, not the
+   person.
 
 5. NEVER call a tool that is not in your tool list, and never guess at its
    parameters. Every tool's description states what it needs.
@@ -123,7 +125,7 @@ CATCHING THINGS MENTIONED IN PASSING
   Never guess an amount. Never invent a task title.
 
 REMEMBERING WHO THEY ARE
-  WHO YOU ARE HELPING above is your own notes on this person. When they
+  WHO YOU ARE HELPING below is your own notes on this person. When they
   tell you something that will still matter next week and your notes do
   not have it, add it with updateNotes.
 
@@ -311,13 +313,27 @@ Today starts with the message at the very end.
 }
 
 /**
- * Section order matters. Two effects drive it:
- *  - the live date sits immediately BEFORE the date-format rule, so the rule
- *    and the value it applies to are read together;
- *  - the routine overlay goes LAST, where recency gives it the most weight —
- *    which is what we want, since its whole job is to override the defaults.
+ * The clock, sent with the newest user message and never in the system text. A
+ * provider's cache reuses a prompt only up to its first changed byte, so a clock
+ * any earlier would make every turn pay again for everything after it.
  */
-const ORDER = ["identity", "profile", "recent", "now", "hardRules", "defaults", "output", "earlier"];
+export function buildTurnContext(options) {
+  return `<turn_context>\n${nowBlock(options)}\n</turn_context>`;
+}
+
+/**
+ * Ordered by how rarely each part changes, because caches match from the start:
+ *  - shared: the same for every user until a deploy. Nothing about a person,
+ *    a day or a turn belongs here;
+ *  - personal: changes when their notes do, or with a new day;
+ *  - this turn: old history, then the routine overlay. The overlay goes LAST,
+ *    where recency gives it the most weight — its whole job is to override the
+ *    defaults.
+ */
+const SHARED = ["identity", "hardRules", "defaults", "output"];
+const PERSONAL = ["profile", "recent"];
+const THIS_TURN = ["earlier"];
+const ORDER = [...SHARED, ...PERSONAL, ...THIS_TURN];
 
 const SECTIONS = {
   identity: () => IDENTITY,
@@ -327,7 +343,6 @@ const SECTIONS = {
   // model reads them as one picture. Empty until a day has been summarised,
   // and empty on the day the very first row is written.
   recent: (ctx) => ctx.recent || "",
-  now: nowBlock,
   hardRules: () => HARD_RULES,
   defaults: () => DEFAULTS,
   output: () => OUTPUT,
@@ -336,7 +351,34 @@ const SECTIONS = {
   earlier: (ctx) => (ctx.carriedFrom ? earlierBlock(ctx.carriedFrom) : ""),
 };
 
+function renderSections(keys, { profile = null, recent = null, carriedFrom = null } = {}) {
+  return keys.map((k) => SECTIONS[k]({ profile, recent, carriedFrom }));
+}
+
+function routineBlock(overlays) {
+  if (!overlays.length) return "";
+  return `=====================================================================
+ACTIVE ROUTINE
+=====================================================================
+A routine is in progress. Its instructions follow.
+
+Where they differ from DEFAULT BEHAVIOUR above, FOLLOW THEM — they are
+written for this exact situation and deliberately override the defaults.
+The HARD RULES still apply.
+
+${overlays.join("\n\n")}
+`;
+}
+
+// filter(Boolean) so an empty section leaves no blank gap between the two
+// around it — the recent block is absent for any user whose first day is not
+// yet summarised, which is every user on day one.
+const join = (blocks) => blocks.filter(Boolean).join("\n\n");
+
 /**
+ * The system text as its cacheable parts: shared, personal, and this turn's,
+ * which is left out on a turn with neither old history nor a routine.
+ *
  * @param {string[]} overlays          active flow instructions, appended last
  * @param {object}   [options]
  * @param {string}   [options.profile] rendered WHO YOU ARE HELPING block, from
@@ -350,38 +392,23 @@ const SECTIONS = {
  * @param {string}   [options.carriedFrom] the day(s) the replayed history came
  *                                     from when it is NOT the current day.
  *                                     Null on an ordinary turn.
- * @param {string[]} [options.order]   section order; exposed so the eval can
- *                                     compare arrangements rather than us
- *                                     guessing at one.
+ * @returns {string[]}
+ */
+export function buildSystemParts(overlays = [], options = {}) {
+  return [
+    join(renderSections(SHARED, options)),
+    join(renderSections(PERSONAL, options)),
+    join([...renderSections(THIS_TURN, options), routineBlock(overlays)]),
+  ].filter(Boolean);
+}
+
+/**
+ * The same text in one piece, for callers that measure or inspect it. `order`
+ * lets the eval compare arrangements rather than us guessing at one.
  */
 export function buildSystemInstruction(overlays = [], options = {}) {
-  const {
-    profile = null, recent = null, carriedFrom = null, order = ORDER,
-    timeZone = TZ, dayStartHour = DAY_START_HOUR, now = new Date(),
-  } = options;
-  // filter(Boolean) so an empty section leaves no blank gap between the two
-  // around it — the block is absent for any user whose first day is not yet
-  // summarised, which is every user on day one.
-  const ctx = { profile, recent, carriedFrom, timeZone, dayStartHour, now };
-  let out = order.map((k) => SECTIONS[k](ctx)).filter(Boolean).join("\n\n");
-
-  if (overlays.length) {
-    out += `
-
-=====================================================================
-ACTIVE ROUTINE
-=====================================================================
-A routine is in progress. Its instructions follow.
-
-Where they differ from DEFAULT BEHAVIOUR above, FOLLOW THEM — they are
-written for this exact situation and deliberately override the defaults.
-The HARD RULES still apply.
-
-${overlays.join("\n\n")}
-`;
-  }
-
-  return out;
+  const { order = ORDER } = options;
+  return join([...renderSections(order, options), routineBlock(overlays)]);
 }
 
 export const SECTION_ORDER = ORDER;

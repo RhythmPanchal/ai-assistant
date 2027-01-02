@@ -43,14 +43,16 @@ export class GeminiProvider extends BaseLLMProvider {
 
     /** Neutral messages -> { systemInstruction, history, latest }. */
     _split(messages) {
-        let systemInstruction;
+        const system = [];
         const history = [];
 
         for (const msg of messages) {
             if (msg.role === "system") {
-                systemInstruction = msg.content;
+                system.push(msg.content);
             } else if (msg.role === "user") {
-                history.push({ role: "user", parts: [{ text: msg.content || "" }] });
+                const parts = [{ text: msg.content || "" }];
+                if (msg.context) parts.unshift({ text: msg.context });
+                history.push({ role: "user", parts });
             } else if (msg.role === "assistant") {
                 const parts = [];
                 if (msg.content) parts.push({ text: msg.content });
@@ -84,7 +86,7 @@ export class GeminiProvider extends BaseLLMProvider {
 
         // The SDK's Chat owns the window; the newest turn goes via sendMessage.
         const latest = history.pop();
-        return { systemInstruction, history, latest };
+        return { systemInstruction: system.join("\n\n") || undefined, history, latest };
     }
 
     async chat(messages, tools) {

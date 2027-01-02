@@ -7,7 +7,7 @@ import { CHAT_HISTORY } from "./tools/mongo/schema/chatHistorySchema.js";
 import { runWithUserContext } from "./identity/userContext.js";
 import { runAgent, FLOW_OVERLAYS } from "./agent/agent.js";
 import { startReaction } from "./agent/reaction.js";
-import { buildSystemInstruction, SECTION_ORDER } from "./agent/instruction.js";
+import { buildSystemInstruction, buildTurnContext, SECTION_ORDER } from "./agent/instruction.js";
 import { SKILLS } from "./agent/skills/index.js";
 import { toolRegistry } from "./agent/tools/ToolRegistry.js";
 import { dataset, getRun, getRunCase, listRuns, setNote } from "./eval/browse.js";
@@ -424,10 +424,13 @@ router.get("/admin/agent", (req, res) => {
     try {
         res.json({
             versions: codeVersions(),
-            sections: SECTION_ORDER.map(key => ({
-                key,
-                text: buildSystemInstruction([], { order: [key], carriedFrom: key === "earlier" ? "<an earlier day>" : null }),
-            })),
+            sections: [
+                ...SECTION_ORDER.map(key => ({
+                    key,
+                    text: buildSystemInstruction([], { order: [key], carriedFrom: key === "earlier" ? "<an earlier day>" : null }),
+                })),
+                { key: "now", text: buildTurnContext() },
+            ],
             routines: Object.entries(FLOW_OVERLAYS).map(([flowType, text]) => ({ flowType, text: text.trim() })),
             skills: Object.values(SKILLS).map(({ name, summary, toolNames, instruction }) => ({ name, summary, toolNames, instruction: instruction.trim() })),
             tools: toolRegistry.getAllTools().map(t => t.toFunctionDeclaration()).map(d => ({

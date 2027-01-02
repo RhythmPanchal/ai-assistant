@@ -149,7 +149,7 @@ test("agent.js renders the profile every turn", () => {
     // Whitespace-tolerant: the options object went multi-line when the RECENTLY
     // block joined it. What is being asserted is that the profile is PASSED IN
     // per turn, not the formatting of the call.
-    assert.match(src, /buildSystemInstruction\(overlays,\s*\{\s*profile/,
+    assert.match(src, /buildSystemParts\(overlays,\s*\{\s*profile/,
         "a cached block is how the agent ends up asserting last week's facts");
 });
 

@@ -98,7 +98,14 @@ export class AnthropicProvider extends BaseLLMProvider {
                 continue;
             }
 
-            if (msg.content) out.push({ role: "user", content: String(msg.content) });
+            if (!msg.content) continue;
+            const text = String(msg.content);
+            out.push({
+                role: "user",
+                content: msg.context
+                    ? [{ type: "text", text: msg.context }, { type: "text", text }]
+                    : text,
+            });
         }
 
         // The conversation has to open on a user turn. The history fallback can

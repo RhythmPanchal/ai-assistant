@@ -94,7 +94,7 @@ const loadResult = (skill = "userContextEnrichment", success = true) => ({
 });
 
 const freshTurn = () => ({
-    messages: [{ role: "system", content: "BASE PROMPT" }],
+    messages: [{ role: "system", content: "SHARED RULES" }, { role: "system", content: "BASE PROMPT" }, { role: "user", content: "hi" }],
     toolDeclarations: toolRegistry.getToolDeclarations(),
     loadedSkills: new Set(),
 });
@@ -109,29 +109,30 @@ test("applying a skill widens the tools and appends the instruction", () => {
     for (const name of SKILLS.userContextEnrichment.toolNames) {
         assert.ok(after.some(d => d.name === name), `${name} must now be callable`);
     }
-    assert.match(turn.messages[0].content, /^BASE PROMPT/, "the base prompt must survive");
+    assert.strictEqual(turn.messages[0].content, "SHARED RULES", "the shared part must stay cacheable");
+    assert.match(turn.messages[1].content, /^BASE PROMPT/, "the base prompt must survive");
     // The skill's own text, not a copy of its heading, so rewording the skill
     // cannot make this test lie in either direction.
-    assert.ok(turn.messages[0].content.includes(SKILLS.userContextEnrichment.instruction),
-        "the loaded skill's instruction must be appended to the system message");
+    assert.ok(turn.messages[1].content.includes(SKILLS.userContextEnrichment.instruction),
+        "the loaded skill's instruction must be appended to the last system message");
 });
 
 test("applying the same skill twice changes nothing the second time", () => {
     const turn = freshTurn();
     const once = applyLoadedSkills([loadResult()], turn);
-    const contentAfterFirst = turn.messages[0].content;
+    const contentAfterFirst = turn.messages[1].content;
 
     const twice = applyLoadedSkills([loadResult()], { ...turn, toolDeclarations: once });
 
     assert.strictEqual(twice.length, once.length, "no duplicate declarations");
-    assert.strictEqual(turn.messages[0].content, contentAfterFirst, "no duplicate instruction");
+    assert.strictEqual(turn.messages[1].content, contentAfterFirst, "no duplicate instruction");
 });
 
 test("a failed load leaves the turn untouched", () => {
     const turn = freshTurn();
     const after = applyLoadedSkills([loadResult("userContextEnrichment", false)], turn);
     assert.strictEqual(after.length, turn.toolDeclarations.length);
-    assert.strictEqual(turn.messages[0].content, "BASE PROMPT");
+    assert.strictEqual(turn.messages[1].content, "BASE PROMPT");
     assert.strictEqual(turn.loadedSkills.size, 0);
 });
 
@@ -143,7 +144,7 @@ test("other tool results in the same step are ignored", () => {
     ];
     const after = applyLoadedSkills(results, turn);
     assert.strictEqual(after.length, turn.toolDeclarations.length);
-    assert.strictEqual(turn.messages[0].content, "BASE PROMPT");
+    assert.strictEqual(turn.messages[1].content, "BASE PROMPT");
 });
 
 test("the loop applies a skill before the next request goes out", () => {
@@ -156,7 +157,7 @@ test("the loop applies a skill before the next request goes out", () => {
 
     assert.match(agentSrc, /let toolDeclarations/,
         "declarations must be reassignable or a skill cannot widen them");
-    assert.match(agentSrc, /messages\[0\]\.content \+=/,
+    assert.match(agentSrc, /system\.content \+=/,
         "the skill instruction has to reach the system message");
 });
 

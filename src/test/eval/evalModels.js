@@ -17,7 +17,7 @@
 import "dotenv/config";
 import fs from "fs";
 import { createProvider } from "../../agent/llm/createProvider.js";
-import { buildSystemInstruction } from "../../agent/instruction.js";
+import { buildSystemInstruction, buildTurnContext } from "../../agent/instruction.js";
 import toolRegistry from "../../agent/tools/definitions/index.js";
 import { SCENARIOS } from "./scenarios.js";
 
@@ -46,7 +46,7 @@ async function runScenario(providerName, model, scenario) {
     const started = Date.now();
     const messages = [
         { role: "system", content: systemInstruction },
-        { role: "user", content: scenario.query },
+        { role: "user", content: scenario.query, context: buildTurnContext() },
     ];
     const trace = [];
     let text = null, error = null, steps = 0;

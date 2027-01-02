@@ -15,7 +15,7 @@ import assert from "node:assert";
 
 const { personalDayRange, personalDayRangeOf, personalDayOf, localHourOf, localDayRange, dayScope, DAY_START_HOUR, IST_TIMEZONE } =
     await import("../tools/mongo/dateUtils.js");
-const { buildSystemInstruction } = await import("../agent/instruction.js");
+const { buildSystemInstruction, buildSystemParts, buildTurnContext } = await import("../agent/instruction.js");
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -213,7 +213,15 @@ test("dayStartHour 0 is honoured, not treated as absent", () => {
  * that is the date that has just begun, and the prompt told the model in as many
  * words to resolve "today" against it.
  */
-const nowBlockAt = (now, opts = {}) => buildSystemInstruction([], { order: ["now"], now, ...opts });
+const nowBlockAt = (now, opts = {}) => buildTurnContext({ now, ...opts });
+
+test("the clock is only in the turn context, so a second later the system text is the same", () => {
+    const at = (now) => buildSystemParts(["OVERLAY"], { now, carriedFrom: "2026-09-18" });
+    assert.deepStrictEqual(at(ist("2026-02-11T15:30:00")), at(ist("2026-02-11T15:30:01")));
+    assert.ok(!/Clock:|Their day:/.test(at(new Date()).join()));
+    assert.notStrictEqual(nowBlockAt(ist("2026-02-11T15:30:00")), nowBlockAt(ist("2026-02-11T15:30:01")));
+    assert.match(nowBlockAt(new Date()), /^<turn_context>\n[^]*RIGHT NOW[^]*\n<\/turn_context>$/);
+});
 
 test("before the rollover the prompt gives their day, not the calendar's", () => {
     const out = nowBlockAt(ist("2026-02-12T00:30:00"));

@@ -33,7 +33,8 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
     }
 
     _formatMessages(messages) {
-        return messages.map((msg) => {
+        const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+        const rest = messages.filter((m) => m.role !== "system").map((msg) => {
             if (msg.role === "tool_result") {
                 return {
                     role: "tool",
@@ -56,8 +57,9 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
                     })),
                 };
             }
-            return { role: msg.role, content: msg.content };
+            return { role: msg.role, content: msg.context ? `${msg.context}\n\n${msg.content}` : msg.content };
         });
+        return system ? [{ role: "system", content: system }, ...rest] : rest;
     }
 
     async chat(messages, tools) {

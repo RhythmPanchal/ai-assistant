@@ -47,6 +47,35 @@ test("formats tool_result as role:tool with tool_call_id", async () => {
     assert.strictEqual(sent.tool_choice, "auto");
 });
 
+// A turn as runAgent sends it: system parts, history, then the clock and the words.
+const TURN = [
+    { role: "system", content: "shared" },
+    { role: "system", content: "personal" },
+    { role: "user", content: "hi" },
+    { role: "assistant", content: "hello" },
+    { role: "user", content: "what's due today?", context: "<turn_context>clock</turn_context>" },
+];
+
+test("OpenAI-style: one system message, and the clock before the user's words", async () => {
+    let sent;
+    global.fetch = async (_url, opts) => {
+        sent = JSON.parse(opts.body);
+        return ok({ choices: [{ message: { content: "done" } }], usage: { prompt_tokens: 50, prompt_tokens_details: { cached_tokens: 30, cache_write_tokens: 10 } } });
+    };
+    const p = new OpenAICompatibleProvider({ name: "T", model: "m", baseURL: "https://x/v1" });
+    const { usage } = await p.chat(TURN, TOOLS);
+    assert.deepStrictEqual(sent.messages.map((m) => m.content),
+        ["shared\n\npersonal", "hi", "hello", "<turn_context>clock</turn_context>\n\nwhat's due today?"]);
+    assert.deepStrictEqual([usage.input, usage.cached, usage.cacheWrite], [50, 30, 10]);
+});
+
+test("Gemini: one system text, and the clock as its own part", () => {
+    const g = new GeminiProvider({ apiKey: "test", model: "test-model" });
+    const { systemInstruction, latest } = g._split(TURN);
+    assert.strictEqual(systemInstruction, "shared\n\npersonal");
+    assert.deepStrictEqual(latest.parts, [{ text: "<turn_context>clock</turn_context>" }, { text: "what's due today?" }]);
+});
+
 test("parses tool_calls back into ToolCall", async () => {
     global.fetch = async () =>
         ok({

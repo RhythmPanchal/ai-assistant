@@ -11,7 +11,7 @@
 import "dotenv/config";
 import assert from "node:assert";
 import { renderRecentBlock } from "../knowledge/chatSummaryKnowledge.js";
-import { buildSystemInstruction, SECTION_ORDER } from "../agent/instruction.js";
+import { buildSystemInstruction, buildSystemParts, SECTION_ORDER } from "../agent/instruction.js";
 
 let passed = 0;
 const failures = [];
@@ -146,21 +146,29 @@ ok("a plan followed with nothing unplanned does not mention unplanned work",
         .includes("Productivity: (followed the plan: 100% of the plan)"));
 
 // ------------------------------------------------------- prompt placement --
-ok("recent sits between the profile and the clock",
-    SECTION_ORDER.indexOf("recent") === SECTION_ORDER.indexOf("profile") + 1 &&
-    SECTION_ORDER.indexOf("recent") < SECTION_ORDER.indexOf("now"));
+ok("the shared rules come first, then the profile and recent, then old history",
+    SECTION_ORDER.join() === "identity,hardRules,defaults,output,profile,recent,earlier");
 
 const withBlock = buildSystemInstruction([], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER" });
 ok("the block reaches the system prompt", withBlock.includes("RECENT-MARKER"));
 ok("it is placed after the profile",
     withBlock.indexOf("RECENT-MARKER") > withBlock.indexOf("PROFILE-MARKER"));
-ok("it is placed before RIGHT NOW",
-    withBlock.indexOf("RECENT-MARKER") < withBlock.indexOf("RIGHT NOW"));
+
+const parts = buildSystemParts(["OVERLAY-MARKER"], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER", carriedFrom: "2026-09-18" });
+ok("a routine turn has three parts", parts.length === 3, String(parts.length));
+ok("the shared part names nobody and no day, and is the same for everyone",
+    !/MARKER|2026-09-18/.test(parts[0]) && parts[0] === buildSystemParts([], { profile: "SOMEONE ELSE" })[0]);
+ok("the profile and recent are the personal part", parts[1] === "PROFILE-MARKER\n\nRECENT-MARKER");
+ok("old history then the routine close the system text",
+    parts[2].startsWith("=") && parts[2].indexOf("IS OLD") < parts[2].indexOf("ACTIVE ROUTINE") && parts[2].trimEnd().endsWith("OVERLAY-MARKER"));
+ok("joined, the parts are the whole instruction",
+    parts.join("\n\n") === buildSystemInstruction(["OVERLAY-MARKER"], { profile: "PROFILE-MARKER", recent: "RECENT-MARKER", carriedFrom: "2026-09-18" }));
+ok("an ordinary turn has two parts", buildSystemParts([], { profile: "PROFILE-MARKER" }).length === 2);
 
 // Day one for every user, and every day until the first pass runs.
 const without = buildSystemInstruction([], { profile: "PROFILE-MARKER", recent: "" });
 ok("an absent block leaves no blank gap", !/\n\n\n/.test(without), "empty section left a hole in the prompt");
-ok("the prompt is otherwise unchanged when absent", without.includes("RIGHT NOW"));
+ok("the prompt is otherwise unchanged when absent", without === withBlock.replace("\n\nRECENT-MARKER", ""));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {

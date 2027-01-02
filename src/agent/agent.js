@@ -9,7 +9,7 @@ import { getUserProfile } from "../identity/userManager.js";
 import { createRecord } from "../tools/mongo/createRecord.js";
 import { TraceBuilder, saveTrace, tracingEnabled } from "../tools/mongo/operation/llmTrace.js";
 import { CHAT_HISTORY, ConversationBuilder } from "../tools/mongo/schema/chatHistorySchema.js";
-import { buildSystemInstruction, NO_REPLY } from "./instruction.js";
+import { buildSystemParts, buildTurnContext, NO_REPLY } from "./instruction.js";
 import chatHistoryKnowledge from "../knowledge/chatHistoryKnowledge.js";
 import userProfileKnowledge from "../knowledge/userProfileKnowledge.js";
 import chatSummaryKnowledge from "../knowledge/chatSummaryKnowledge.js";
@@ -41,7 +41,7 @@ const COMPLETE_FLOW_TOOL = CompleteFlowTool.name;
  *
  * Called from inside the agent loop, after tool results are pushed and before
  * the next request goes out — that ordering is the whole same-reply guarantee.
- * Mutates `messages[0].content` and `loadedSkills`; returns the widened
+ * Mutates the last system message and `loadedSkills`; returns the widened
  * declaration list rather than mutating it, since the caller holds it in a let.
  *
  * Exported so this is tested against real results instead of by reading source:
@@ -60,10 +60,11 @@ export function applyLoadedSkills(results, { messages, toolDeclarations, loadedS
         if (!skill || loadedSkills.has(skill)) continue;
         loadedSkills.add(skill);
 
-        // messages[0] is the system message. Appending keeps the skill after the
-        // base rules, where recency gives it weight — the same reasoning that
-        // puts the ACTIVE ROUTINE block last.
-        if (instruction && messages[0]) messages[0].content += `\n\n${instruction}`;
+        // The last system message, so the skill comes after the base rules, where
+        // recency gives it weight — the same reasoning that puts the ACTIVE
+        // ROUTINE block last — and the shared rules stay cached.
+        const system = messages.findLast(m => m.role === "system");
+        if (instruction && system) system.content += `\n\n${instruction}`;
 
         const added = registry
             .getDeclarationsFor(toolNames)
@@ -380,7 +381,7 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
             ),
         ].filter(Boolean);
 
-        // 3. Persona + live IST time + overlays. Rebuilt every turn.
+        // 3. Persona + profile + overlays. Rebuilt every turn.
         // The profile is rendered here rather than cached: facts change between
         // turns, and a stale block is how the agent ends up telling someone they
         // are still job hunting.
@@ -392,18 +393,16 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
             // one that had already ended.
             chatSummaryKnowledge(userId, { timeZone, today }),
         ]);
-        const systemInstruction = buildSystemInstruction(overlays, {
+        const systemParts = buildSystemParts(overlays, {
             profile: profileBlock,
             recent: recentBlock,
             carriedFrom,
-            timeZone,
-            dayStartHour,
         });
 
         const messages = [
-            { role: "system", content: systemInstruction },
+            ...systemParts.map(content => ({ role: "system", content })),
             ...chatHistory,
-            { role: "user", content: userInstruction },
+            { role: "user", content: userInstruction, context: buildTurnContext({ timeZone, dayStartHour }) },
         ];
 
         // Recorded so a system pass can be told apart from a conversation on the
@@ -429,7 +428,7 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
                 profile: profileBlock,
                 recent: recentBlock,
                 carriedFrom,
-                baseChars: systemInstruction.length,
+                baseChars: systemParts.reduce((n, part) => n + part.length, 0),
             });
         }
 

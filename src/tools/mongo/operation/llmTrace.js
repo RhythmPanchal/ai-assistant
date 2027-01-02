@@ -67,6 +67,8 @@ function slimMessage(message) {
     return {
         role: message?.role ?? "unknown",
         content,
+        // The clock the model saw, which the app adds to the newest user message.
+        context: message?.context ?? null,
         toolName: message?.toolName ?? null,
         toolCalls: Array.isArray(message?.toolCalls)
             ? message.toolCalls.map((call) => ({ name: call.name, args: call.args ?? {} }))
@@ -173,11 +175,11 @@ export class TraceBuilder {
      * Only the DELTA: the array grows by a few messages per step while the
      * first 20-odd stay identical, so storing it whole each time would be the
      * same prompt written out as many times as the turn has steps. Step 1's
-     * delta is the whole request bar the system message, which is held once on
-     * the turn.
+     * delta is the whole request bar the system messages, which are held once
+     * on the turn.
      */
     startStep(step, toolsOffered = [], messages = []) {
-        const sent = messages.slice(Math.max(this.sentCount, 1));
+        const sent = messages.slice(this.sentCount).filter(m => m.role !== "system");
         this.sentCount = messages.length;
 
         const names = toolsOffered.map(t => t.name ?? String(t));

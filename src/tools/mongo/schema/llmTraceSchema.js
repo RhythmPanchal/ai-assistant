@@ -116,7 +116,7 @@ const llmTraceSchema = {
            * appended since the last step, never the whole array. The array
            * grows by a couple of messages per step while its first twenty stay
            * identical, so storing it whole would write the same prompt once per
-           * step. Step 1 carries everything but the system message, which is
+           * step. Step 1 carries everything but the system messages, which are
            * held once above.
            */
           request: {
@@ -126,6 +126,7 @@ const llmTraceSchema = {
               properties: {
                 role: { bsonType: "string" },
                 content: { bsonType: ["string", "object", "array", "null"] },
+                context: { bsonType: ["string", "null"], description: "Text the app added before content: the clock." },
                 toolName: { bsonType: ["string", "null"] },
                 toolCalls: { bsonType: ["array", "null"] },
               },

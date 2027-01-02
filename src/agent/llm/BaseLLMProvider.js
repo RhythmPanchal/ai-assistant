@@ -50,9 +50,13 @@ export class LLMResponse {
  * Messages use one neutral shape that every provider translates into its own
  * wire format:
  *   { role: "system"      , content }
- *   { role: "user"        , content }
+ *   { role: "user"        , content, context? }
  *   { role: "assistant"   , content, toolCalls[] }
  *   { role: "tool_result" , toolCallId, toolName, content }
+ *
+ * There may be several system messages; together, in order, they are one system
+ * text. `context` is text the app adds to a user message, such as the clock. It
+ * goes before `content`, as a separate block where the format has blocks.
  */
 export class BaseLLMProvider {
     get name() {
