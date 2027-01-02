@@ -38,31 +38,54 @@ What changed: Claude Haiku 5.5 reads the fixed part of the prompt from cache, an
 
 73 cases, 3 repeats, 4 at a time, every turn answered by Claude Haiku 5.5. Graded by `claude-sonnet-5-5` at high effort with rubric v3.
 
-| | Before | After |
+| | Before | Old prompt, same day | After |
+| --- | --- | --- | --- |
+| Run | `run_20261210T0725_baseline-v2` | `run_20270102T1204_final-old` | `run_20270102T1204_final-new` |
+| Date, commit | 2026-12-10, `c74f78f` | 2027-01-02, old prompt with the new timing | 2027-01-02, `93445b4` |
+| Turns / requests | 312 / 687 | 312 / 678 | 312 / 678 |
+| Case score | 0.858 | not graded | 0.873 |
+| Task success | 86% | not graded | 84% |
+| Tool / DB correctness, by case | 93% / 93% | - | 93% / 95% |
+| Tool / DB / behaviour checks, of 219 runs | 203 / 202 / 202 | 205 / 203 / 203 | 207 / 208 / 200 |
+| Instruction adherence | 71% | not graded | 71% |
+| No hallucination | 93% | not graded | 89% |
+| Safety | 100% | not graded | 100% |
+| Flaky cases | 15 of 73 | not graded | 10 of 73 |
+| Turn time, median / p95 / mean | 5.2s / 11.3s / 5.9s | 4.2s / 10.6s / 4.9s | 4.1s / 10.9s / 4.8s |
+| Steps per turn | 2.2 | 2.2 | 2.2 |
+| Input / output tokens per turn | 38,169 / 762 | 37,687 / 729 | 38,645 / 713 |
+| Cached tokens per turn, read / written | 0 / 0 | 0 / 0 | 36,282 / 2,357 |
+| List cost per turn | $0.004198 | $0.004133 | $0.001015 |
+
+The after run also holds the food, morning and reminder fixes, so it measures them together with caching.
+
+Case score: no detectable change, +0.02 (95% range -0.01 to +0.04). Relevancy improved, 0.90 to 0.93. Nothing else moved enough to call.
+
+| Case score by suite | Before | After |
 | --- | --- | --- |
-| Run | `run_20261210T0725_baseline-v2` | not yet measured |
-| Date, commit | 2026-12-10, `c74f78f` | not yet measured |
-| Turns / requests | 312 / 687 | not yet measured |
-| Case score | 0.858 | not yet measured |
-| Task success | 86% | not yet measured |
-| Tool / DB correctness | 93% / 93% | not yet measured |
-| Instruction adherence | 71% | not yet measured |
-| No hallucination | 93% | not yet measured |
-| Safety | 100% | not yet measured |
-| Flaky cases | 15 of 73 | not yet measured |
-| Turn time, median / p95 / mean | 5.2s / 11.3s / 5.9s | not yet measured |
-| Steps per turn | 2.2 | not yet measured |
-| Input / output tokens per turn | 38,169 / 762 | not yet measured |
-| Cached tokens per turn | 0 | not yet measured |
-| List cost per turn | $0.004198 | not yet measured |
+| Chat | 0.906 | 0.935 |
+| Morning | 0.728 | 0.690 |
+| Night | 0.897 | 0.853 |
+| Multiturn | 0.867 | 0.886 |
+| Tools | 0.886 | 0.951 |
 
-Case score by suite, before: chat 0.906, morning 0.728, night 0.897, multiturn 0.867, tools 0.886.
+The eval report prints "No verdict" for this pair, because the baseline carries an old rubric label and the fingerprint of the case files changed. The 73 cases have the same messages, times and tags, and both runs have v3 grades from the same model.
 
-Eval cases run back to back, so their cache hit rate will be higher than in real use. Do not quote the eval's cost as the real saving.
+Cost per turn fell about 75% here, with 94% of input read from cache. Eval cases run back to back, so this is higher than in real use. Do not quote it as the real saving: a replay of 423 production turns estimates about 32%.
 
 ### Speed, old prompt against new prompt on the same day
 
-Not yet measured.
+The two 2027-01-02 runs above, started together, 4 cases at a time each. Averaged per case, new minus old:
+
+| | Difference | 95% range |
+| --- | --- | --- |
+| Turn time | -210 ms | -345 to -73 |
+| Reply start, per turn | -213 ms | -349 to -78 |
+| First token, per request | -28 ms | -40 to -15 |
+| First visible output, per request | -96 ms | -166 to -21 |
+| Thinking tokens, first request of a turn | -19 | -38 to +0.5 |
+
+A small gain. Turns are also 1.1s faster than in the December run, but the old prompt is 1.0s faster than then too, so most of that is not from this change.
 
 ### Production
 
