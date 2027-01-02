@@ -53,6 +53,37 @@ test("every section a routing example names is a real one", () => {
     for (const name of named) assert.ok(real.has(name), `"${name}" is not a notes section`);
 });
 
+test("an assumed food serving is the rule everywhere food is logged", async () => {
+    const { goodNightFlow } = await import("../agent/flows/goodNightFlow.js");
+    const [add, replace] = ["addMeal", "replaceMeal"].map(n => toolRegistry.getTool(n).toFunctionDeclaration());
+    const food = prompt.slice(prompt.indexOf("FOOD WITHOUT AN AMOUNT\n"), prompt.indexOf("REMEMBERING WHO THEY ARE"));
+    for (const [where, text] of Object.entries({ defaults: food, addMeal: add.description, night: goodNightFlow.instruction })) {
+        const flat = text.replace(/\s+/g, " ");
+        assert.match(flat, /one normal serving of the usual plain kind/, where);
+        assert.match(flat, /no normal serving/, where);
+        assert.match(flat, /grabbed a bite outside/, where);
+    }
+    assert.match(replace.description, /assumed and said, as in addMeal/);
+    for (const t of [add, replace]) assert.match(t.parameters.properties.items.items.properties.quantity.description, /you assumed/);
+});
+
+test("no example of it is a message the eval sends", async () => {
+    const { ALL_CASES } = await import("../eval/cases/index.js");
+    const sent = ALL_CASES.flatMap(c => [c.input, ...(c.turns ?? [])]).filter(Boolean).join("\n").toLowerCase();
+    for (const example of ["upma", "grabbed a bite"]) {
+        assert.ok(prompt.includes(example));
+        assert.ok(!sent.includes(example), `"${example}" is in an eval case, so passing it could be copying`);
+    }
+});
+
+test("the exception is for food alone: prices and task titles are still asked for", () => {
+    const rule3 = prompt.slice(prompt.indexOf("3. NEVER invent data"), prompt.indexOf("4. DATES")).replace(/\s+/g, " ");
+    assert.match(rule3, /do not know an amount, a time, or what a task was called, ask/);
+    assert.match(rule3, /one exception is a food serving.*FOOD WITHOUT AN AMOUNT\. That covers the food, never its price\./);
+    assert.match(prompt, /"lunch was expensive"\s+-> "How much was it\?"/);
+    assert.match(prompt, /Apart from a food serving, never guess an amount\. Never invent a task title\./);
+});
+
 test("goals and habits are routed, not just facts", () => {
     for (const s of ["habits", "shortTermGoals", "longTermGoals", "routine"]) {
         assert.match(section, new RegExp(`->\\s*updateNotes\\s+${s}\\b`), `nothing shows the model what goes in ${s}`);
