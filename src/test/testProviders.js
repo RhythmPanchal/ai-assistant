@@ -5,6 +5,7 @@
 import assert from "node:assert";
 import Anthropic from "@anthropic-ai/sdk";
 import { agentConfig } from "../config/agent.config.js";
+import { estimateCost } from "../config/pricing.js";
 import { GeminiProvider, FOREIGN_CALL_SIGNATURE } from "../agent/llm/GeminiProvider.js";
 import { OpenAICompatibleProvider } from "../agent/llm/OpenAICompatibleProvider.js";
 import { AnthropicProvider } from "../agent/llm/AnthropicProvider.js";
@@ -572,6 +573,26 @@ test("a failed stream moves the turn to the next model, and both attempts say wh
         const res = await new ProviderManager({ gemini: "k", openrouter: "k" }).chatWithFallback(TURN, TOOLS, { onResult: (i) => meter.recordResult(i) });
         assert.strictEqual(res.text, "from openrouter");
         assert.deepStrictEqual(meter.summary().attempts.map((a) => [a.ok, a.errorCode, a.requestId]), [[false, "stream_cut", "r1"], [true, null, "gen-1"]]);
+    }));
+
+test("a tool call cut off at the limit is paid for, whoever answers next", () =>
+    withChain(async () => {
+        agentConfig.llm.tasks.conversation.chain = [{ provider: "anthropic", model: "claude-haiku-5-5" }, { provider: "groq", model: "openai/gpt-oss-120b" }];
+        const cutOff = { ...TWO_CALLS, stop_reason: "max_tokens", usage: { input_tokens: 1000, output_tokens: 8192 } };
+        global.fetch = async (url) => String(url).includes("groq")
+            ? ok({ choices: [{ message: { content: "from groq" } }], usage: { prompt_tokens: 50, completion_tokens: 5 } })
+            : streamResponse(anthropicEvents(cutOff));
+        const meter = startTurn(1);
+        await new ProviderManager({ anthropic: "k", groq: "k" }).chatWithFallback(TURN, TOOLS, { onResult: (i) => meter.recordResult(i) });
+
+        const { attempts: [failed, answered], tokens, cost, models } = meter.summary();
+        const { listUsd } = estimateCost("anthropic", "claude-haiku-5-5", { input: 1000, output: 8192 });
+        assert.deepStrictEqual([failed.ok, failed.errorCode, failed.input, failed.output, failed.listUsd], [false, "cut_off_tool_call", 1000, 8192, listUsd]);
+        assert.deepStrictEqual([tokens.input, tokens.output], [1050, 8197]);
+        assert.ok(listUsd > 0 && answered.listUsd > 0);
+        assert.strictEqual(cost.listUsd, listUsd + answered.listUsd);
+        assert.strictEqual(cost.priced, true);
+        assert.deepStrictEqual(models, ["groq:openai/gpt-oss-120b"]);
     }));
 
 test("a missing key fails the entry, not the whole turn", () => {

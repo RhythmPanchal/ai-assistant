@@ -187,6 +187,7 @@ export class AnthropicProvider extends BaseLLMProvider {
             );
         }
 
+        const usage = readUsage(res);
         const blocks = res.content ?? [];
         const toolCalls = blocks
             .filter((b) => b.type === "tool_use")
@@ -196,7 +197,7 @@ export class AnthropicProvider extends BaseLLMProvider {
         // arrive as if they were all of them. Running that saves a wrong record.
         if (toolCalls.length && res.stop_reason !== "tool_use") {
             details.errorCode = "cut_off_tool_call";
-            throw new Error(`[Anthropic] API Error: tool call cut off (${res.stop_reason})`);
+            throw Object.assign(new Error(`[Anthropic] API Error: tool call cut off (${res.stop_reason})`), { usage });
         }
 
         const text = blocks
@@ -209,7 +210,7 @@ export class AnthropicProvider extends BaseLLMProvider {
             text: text || null,
             toolCalls,
             rawResponse: res,
-            usage: readUsage(res),
+            usage,
         });
     }
 }

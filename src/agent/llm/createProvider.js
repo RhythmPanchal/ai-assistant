@@ -150,7 +150,7 @@ export class ProviderManager {
                 } catch (err) {
                     const { kind } = classifyQuotaError(err);
                     onResult?.({
-                        provider: name, model, ok: false, usage: null, details: err.details,
+                        provider: name, model, ok: false, usage: err.usage ?? null, details: err.details,
                         latencyMs: Date.now() - startedAt, errorKind: kind,
                         errorMessage: err.message, response: null,
                     });

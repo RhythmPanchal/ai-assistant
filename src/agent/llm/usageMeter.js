@@ -97,10 +97,10 @@ export function startTurn(userId, source = "telegram", task = null) {
     }), { input: 0, output: 0, reasoning: 0, cached: 0, cacheWrite: 0 });
 
     const served = attempts.filter((a) => a.ok);
-    const withPrice = served.filter((a) => a.listUsd !== null);
+    const withPrice = attempts.filter((a) => a.listUsd !== null);
     // priced:false alongside a non-null total means a lower bound — some model
     // in the turn had no entry in the price table.
-    const priced = served.length > 0 && withPrice.length === served.length;
+    const priced = served.length > 0 && served.every((a) => a.listUsd !== null);
 
     return {
       task, source, outcome,
@@ -154,7 +154,7 @@ export function startTurn(userId, source = "telegram", task = null) {
       if (ok && wasCutOff(d.stopReason)) {
         console.warn(`[usage] ${provider}:${model} reply cut off (${d.stopReason})`);
       }
-      const { listUsd, cachePriced } = ok && usage
+      const { listUsd, cachePriced } = usage
         ? estimateCost(provider, model, usage)
         : { listUsd: null, cachePriced: true };
 
