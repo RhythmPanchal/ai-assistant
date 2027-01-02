@@ -11,6 +11,7 @@
  */
 
 import { estimateCost } from "../../config/pricing.js";
+import { makeDetails, startTimer, wasCutOff } from "./BaseLLMProvider.js";
 
 export const LLM_USAGE = "llmUsage";
 
@@ -66,6 +67,12 @@ const safeKey = (s) => String(s).replace(/\./g, "_");
 
 export function startTurn(userId, source = "telegram", task = null) {
   const startedAt = Date.now();
+  const elapsed = startTimer();
+  // From the start of the turn, so context loading, tools and failed attempts
+  // are in both. replyStartMs belongs to the last request, and stays null when
+  // that one asked for tools instead of writing the reply.
+  let ttftMs = null;
+  let replyStartMs = null;
   let calls = 0;
   let steps = 0;
   let llmMs = 0;
@@ -86,19 +93,22 @@ export function startTurn(userId, source = "telegram", task = null) {
       output: a.output + x.output,
       reasoning: a.reasoning + x.reasoning,
       cached: a.cached + x.cached,
-    }), { input: 0, output: 0, reasoning: 0, cached: 0 });
+      cacheWrite: a.cacheWrite + x.cacheWrite,
+    }), { input: 0, output: 0, reasoning: 0, cached: 0, cacheWrite: 0 });
 
     const served = attempts.filter((a) => a.ok);
-    const withPrice = served.filter((a) => a.listUsd !== null);
+    const withPrice = attempts.filter((a) => a.listUsd !== null);
     // priced:false alongside a non-null total means a lower bound — some model
     // in the turn had no entry in the price table.
-    const priced = served.length > 0 && withPrice.length === served.length;
+    const priced = served.length > 0 && served.every((a) => a.listUsd !== null);
 
     return {
       task, source, outcome,
       steps, calls,
       durationMs,
       llmMs,
+      ttftMs,
+      replyStartMs,
       // Everything not spent waiting on a model. Derived, so the split needs
       // no per-tool timing.
       toolMs: Math.max(0, durationMs - llmMs),
@@ -108,6 +118,7 @@ export function startTurn(userId, source = "telegram", task = null) {
         billedUsd: attempts.reduce((a, x) => a + (x.billedUsd || 0), 0),
         listUsd: withPrice.length ? withPrice.reduce((a, x) => a + x.listUsd, 0) : null,
         priced,
+        cachePriced: attempts.every((a) => a.cachePriced),
       },
       attempts,
     };
@@ -133,24 +144,36 @@ export function startTurn(userId, source = "telegram", task = null) {
      * exactly when that matters — recording only successes would go quiet at
      * the moment there is most to explain.
      */
-    recordResult({ provider, model, ok, usage = null, latencyMs = 0, errorKind = null }) {
+    recordResult({ provider, model, ok, usage = null, details = null, latencyMs = 0, errorKind = null, response = null }) {
       llmMs += latencyMs;
-      const { listUsd } = ok && usage
+      const d = makeDetails(details ?? {});
+      const sentAt = elapsed() - latencyMs;
+      const sinceTurnStart = (ms) => (ok && ms !== null ? sentAt + ms : null);
+      if (ok && !attempts.some((a) => a.ok)) ttftMs = sinceTurnStart(d.ttftMs);
+      replyStartMs = response?.hasToolCalls() ? null : sinceTurnStart(d.firstOutputMs);
+      if (ok && wasCutOff(d.stopReason)) {
+        console.warn(`[usage] ${provider}:${model} reply cut off (${d.stopReason})`);
+      }
+      const { listUsd, cachePriced } = usage
         ? estimateCost(provider, model, usage)
-        : { listUsd: null };
+        : { listUsd: null, cachePriced: true };
 
       attempts.push({
         provider, model, ok, latencyMs,
         input: usage?.input ?? 0,
         output: usage?.output ?? 0,
-        reasoning: usage?.reasoning ?? 0,
+        // null when the provider answered without saying how much it thought.
+        reasoning: usage ? usage.reasoning ?? null : 0,
         cached: usage?.cached ?? 0,
+        cacheWrite: usage?.cacheWrite ?? 0,
         // What the provider says it charged. Ones that stay silent contribute
         // 0, which is correct on a free tier and the reason a list figure is
         // reported next to it.
         billedUsd: usage?.billedUsd ?? 0,
         listUsd,
+        cachePriced,
         errorKind,
+        ...d,
       });
     },
 
@@ -198,8 +221,8 @@ export function startTurn(userId, source = "telegram", task = null) {
         : `$${s.cost.listUsd.toFixed(6)}${s.cost.priced ? "" : "+"} list`;
       console.log(
         `[usage] turn done: calls=${calls} [${mix}] source=${source} ` +
-          `outcome=${outcome} ${durationMs}ms (llm ${s.llmMs}ms / tools ${s.toolMs}ms) ` +
-          `tok ${s.tokens.input}in/${s.tokens.output}out` +
+          `outcome=${outcome} ${durationMs}ms (llm ${s.llmMs}ms / tools ${s.toolMs}ms / first token ${s.ttftMs === null ? "unknown" : `${s.ttftMs}ms`}) ` +
+          `tok ${s.tokens.input}in (${s.tokens.cached} cached, ${s.tokens.cacheWrite} written)/${s.tokens.output}out` +
           (s.tokens.reasoning ? ` (${s.tokens.reasoning} reasoning)` : "") +
           ` ${money}`
       );
@@ -219,6 +242,8 @@ export function startTurn(userId, source = "telegram", task = null) {
               tokensIn: s.tokens.input,
               tokensOut: s.tokens.output,
               tokensReasoning: s.tokens.reasoning,
+              tokensCached: s.tokens.cached,
+              tokensCacheWrite: s.tokens.cacheWrite,
               billedUsd: s.cost.billedUsd,
               listUsd: s.cost.listUsd ?? 0,
               [`bySource.${safeKey(source)}`]: calls,

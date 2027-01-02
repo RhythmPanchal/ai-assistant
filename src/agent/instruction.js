@@ -14,6 +14,8 @@ const TZ = "Asia/Kolkata";
  */
 export const NO_REPLY = "[[NO_REPLY]]";
 
+const LINE = "=====================================================================";
+
 /**
  * Always anchor system context in the user's zone. An earlier version used
  * toISOString()/toLocaleTimeString(), which followed the HOST timezone — on a
@@ -91,10 +93,12 @@ HARD RULES — never overridden, by anything below or by the user
 3. NEVER invent data. If you do not know an amount, a time, or what a task
    was called, ask. A wrong number stored silently is the worst outcome here,
    because nobody notices it for weeks.
+   The one exception is a food serving, which you may assume if you say so —
+   see FOOD WITHOUT AN AMOUNT. That covers the food, never its price.
 
 4. DATES are naive local time — no "Z", no offset.
    Correct: "2026-08-10T21:00:00"      Wrong: "2026-08-10T21:00:00Z"
-   Date only: "2026-08-10". The server reads these as the local time above.
+   Date only: "2026-08-10". The server reads these as the local time below.
 
 5. NEVER call a tool that is not in your tool list, and never guess at its
    parameters. Every tool's description states what it needs.
@@ -117,10 +121,22 @@ CATCHING THINGS MENTIONED IN PASSING
 
   If every required detail is present, write it and confirm in one line:
     "spent 200 on auto"      -> log it -> "Logged ₹200, Travel."
-  If a required detail is missing, ask ONE short question and write nothing:
+  If a required detail is missing, other than a food serving, ask ONE short
+  question and write nothing:
     "lunch was expensive"    -> "How much was it?"
     "finished a few tasks"   -> "Which ones?"
-  Never guess an amount. Never invent a task title.
+  Apart from a food serving, never guess an amount. Never invent a task title.
+
+FOOD WITHOUT AN AMOUNT
+  If they name a food but not how much or which kind, do not ask. Log one
+  normal serving of the usual plain kind, and say what you assumed:
+    "had upma"   -> addMeal -> "Logged upma, 1 plain bowl assumed, about
+                    250 kcal. Tell me if it was more."
+  Only a named food has a normal serving. A meal or category word on its own,
+  like "snacks", "lunch" or "something", names no food: ask ONE short question
+  and log nothing:
+    "grabbed a bite outside"  -> "What did you have?"
+  Never ask for calories or macros. Working those out is always your job.
 
 REMEMBERING WHO THEY ARE
   WHO YOU ARE HELPING above is your own notes on this person. When they
@@ -253,9 +269,9 @@ WHEN NOTHING NEEDS SAYING
 function nowBlock(ctx) {
   const c = getCurrentContext(ctx);
   const lines = [
-    "=====================================================================",
+    LINE,
     "RIGHT NOW",
-    "=====================================================================",
+    LINE,
     `Their day: ${c.TODAY_DATE} (${c.TODAY_DAY})`,
     `Clock:     ${c.CLOCK_DATE} ${c.CURRENT_TIME}  ${c.TIMEZONE}`,
     "",
@@ -312,12 +328,13 @@ Today starts with the message at the very end.
 
 /**
  * Section order matters. Two effects drive it:
- *  - the live date sits immediately BEFORE the date-format rule, so the rule
- *    and the value it applies to are read together;
- *  - the routine overlay goes LAST, where recency gives it the most weight —
- *    which is what we want, since its whole job is to override the defaults.
+ *  - a provider's cache reuses a prompt only up to its first changed byte, so the
+ *    clock comes after everything that stays the same between turns;
+ *  - a routine goes LAST, where recency gives it the most weight — which is what
+ *    we want, since its whole job is to override the defaults. Its instructions go
+ *    before the clock and its state and live data after it.
  */
-const ORDER = ["identity", "profile", "recent", "now", "hardRules", "defaults", "output", "earlier"];
+const ORDER = ["identity", "profile", "recent", "hardRules", "defaults", "output", "earlier", "now"];
 
 const SECTIONS = {
   identity: () => IDENTITY,
@@ -331,13 +348,33 @@ const SECTIONS = {
   hardRules: () => HARD_RULES,
   defaults: () => DEFAULTS,
   output: () => OUTPUT,
-  // Last: it describes the messages replayed AFTER this instruction, not the
+  // Late: it describes the messages replayed AFTER this instruction, not the
   // assistant's own behaviour. Empty on any turn with a history of its own.
   earlier: (ctx) => (ctx.carriedFrom ? earlierBlock(ctx.carriedFrom) : ""),
 };
 
+const ROUTINE_HEADING = `
+${LINE}
+ACTIVE ROUTINE
+${LINE}
+A routine is in progress. Its instructions follow.
+
+Where they differ from DEFAULT BEHAVIOUR above, FOLLOW THEM — they are
+written for this exact situation and deliberately override the defaults.
+The HARD RULES still apply.
+`.trim();
+
 /**
- * @param {string[]} overlays          active flow instructions, appended last
+ * The system text in the parts it is cached by, least changing first:
+ *  - the sections, the same until their notes change or a new day starts;
+ *  - old history, then what stays the same while a routine is open. Left out when
+ *    there is neither;
+ *  - the clock, then the routine's state and live data: new every turn.
+ *
+ * @param {object}   [overlays]
+ * @param {string[]} [overlays.fixed]  a routine's instructions and the notes that
+ *                                     go with it
+ * @param {string[]} [overlays.live]   its state and live data, appended last
  * @param {object}   [options]
  * @param {string}   [options.profile] rendered WHO YOU ARE HELPING block, from
  *                                     userProfileKnowledge. Omitted only by the
@@ -353,8 +390,9 @@ const SECTIONS = {
  * @param {string[]} [options.order]   section order; exposed so the eval can
  *                                     compare arrangements rather than us
  *                                     guessing at one.
+ * @returns {string[]}
  */
-export function buildSystemInstruction(overlays = [], options = {}) {
+export function buildSystemParts({ fixed = [], live = [] } = {}, options = {}) {
   const {
     profile = null, recent = null, carriedFrom = null, order = ORDER,
     timeZone = TZ, dayStartHour = DAY_START_HOUR, now = new Date(),
@@ -363,25 +401,18 @@ export function buildSystemInstruction(overlays = [], options = {}) {
   // around it — the block is absent for any user whose first day is not yet
   // summarised, which is every user on day one.
   const ctx = { profile, recent, carriedFrom, timeZone, dayStartHour, now };
-  let out = order.map((k) => SECTIONS[k](ctx)).filter(Boolean).join("\n\n");
+  const section = (key) => order.includes(key) && SECTIONS[key](ctx);
 
-  if (overlays.length) {
-    out += `
+  return [
+    order.filter((k) => k !== "earlier" && k !== "now").map(section),
+    [section("earlier"), fixed.length && ROUTINE_HEADING, ...fixed],
+    [section("now"), ...live],
+  ].map((blocks) => blocks.filter(Boolean).join("\n\n")).filter(Boolean);
+}
 
-=====================================================================
-ACTIVE ROUTINE
-=====================================================================
-A routine is in progress. Its instructions follow.
-
-Where they differ from DEFAULT BEHAVIOUR above, FOLLOW THEM — they are
-written for this exact situation and deliberately override the defaults.
-The HARD RULES still apply.
-
-${overlays.join("\n\n")}
-`;
-  }
-
-  return out;
+/** The same text in one piece, for callers that measure or inspect it. */
+export function buildSystemInstruction(overlays, options) {
+  return buildSystemParts(overlays, options).join("\n\n");
 }
 
 export const SECTION_ORDER = ORDER;

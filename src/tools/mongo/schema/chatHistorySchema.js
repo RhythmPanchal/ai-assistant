@@ -111,6 +111,12 @@ const chatHistorySchema = {
         llmMs: { bsonType: ["int", "long"] },
         toolMs: { bsonType: ["int", "long"] },
 
+        // Both from the start of the turn: to the first token of the first
+        // request that succeeded, and to the first visible token of the one that
+        // wrote the reply. null or absent means unknown, never 0.
+        ttftMs: { bsonType: ["int", "long", "null"] },
+        replyStartMs: { bsonType: ["int", "long", "null"] },
+
         models: {
           bsonType: "array",
           description: "Distinct provider:model that served a step",
@@ -118,7 +124,9 @@ const chatHistorySchema = {
         },
 
         // reasoning is billed as output but never shown, so a model that starts
-        // thinking harder is otherwise an untraceable cost rise.
+        // thinking harder is otherwise an untraceable cost rise. cached (read
+        // from cache) and cacheWrite (written to it) are both parts of input;
+        // cacheWrite is absent on older rows, which wrote nothing.
         tokens: {
           bsonType: "object",
           properties: {
@@ -126,18 +134,22 @@ const chatHistorySchema = {
             output: { bsonType: ["int", "long"] },
             reasoning: { bsonType: ["int", "long"] },
             cached: { bsonType: ["int", "long"] },
+            cacheWrite: { bsonType: ["int", "long"] },
             total: { bsonType: ["int", "long"] }
           }
         },
 
         // billed is what was charged (0 on a free tier); list is what the same
         // turn would cost at published prices, which stays meaningful anyway.
+        // cachePriced false: some cached tokens had no published cache price
+        // and are in listUsd at the full input rate.
         cost: {
           bsonType: "object",
           properties: {
             billedUsd: { bsonType: ["double", "int"] },
             listUsd: { bsonType: ["double", "int", "null"] },
-            priced: { bsonType: "bool" }
+            priced: { bsonType: "bool" },
+            cachePriced: { bsonType: "bool" }
           }
         },
 
@@ -153,11 +165,24 @@ const chatHistorySchema = {
               latencyMs: { bsonType: ["int", "long"] },
               input: { bsonType: ["int", "long"] },
               output: { bsonType: ["int", "long"] },
-              reasoning: { bsonType: ["int", "long"] },
+              // null: not reported. 0 from Anthropic on a row with no
+              // stopReason field is also unknown, as it was not read then.
+              reasoning: { bsonType: ["int", "long", "null"] },
               cached: { bsonType: ["int", "long"] },
+              cacheWrite: { bsonType: ["int", "long"] },
               billedUsd: { bsonType: ["double", "int"] },
               listUsd: { bsonType: ["double", "int", "null"] },
-              errorKind: { bsonType: ["string", "null"] }
+              cachePriced: { bsonType: "bool" },
+              errorKind: { bsonType: ["string", "null"] },
+              // See makeDetails in BaseLLMProvider. Absent on older rows.
+              // errorCode: an HTTP status, the provider's error type, timeout,
+              // connection, stream_cut, refusal or cut_off_tool_call.
+              ttftMs: { bsonType: ["int", "long", "null"] },
+              firstOutputMs: { bsonType: ["int", "long", "null"] },
+              stopReason: { bsonType: ["string", "null"] },
+              errorCode: { bsonType: ["string", "null"] },
+              requestId: { bsonType: ["string", "null"] },
+              servedModel: { bsonType: ["string", "null"] }
             }
           }
         }

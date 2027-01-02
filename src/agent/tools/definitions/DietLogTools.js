@@ -15,7 +15,7 @@ const ITEM_SCHEMA = {
     type: "object",
     properties: {
         name: { type: "string", description: "What was eaten, in the user's words." },
-        quantity: { type: "string", description: "How much, in the user's words." },
+        quantity: { type: "string", description: "How much, in the user's words. If they did not say, the serving and kind you assumed, e.g. '1 bowl, plain'." },
         calories: {
             type: "integer",
             description: "Estimated calories for this item. Required — estimate from nutritional knowledge (nearest 10) when the user did not say.",
@@ -48,7 +48,9 @@ export class AddMealTool extends BaseTool {
     static description =
         "Log ONE meal the user ate. It is added to that day's food log — the day is created if needed — " +
         "and the day's calorie and macro totals are recalculated for you, so never add numbers up yourself. " +
-        "Every item needs calories AND protein, carbs and fat in grams — estimate them all; a call missing any is refused. " +
+        "Every item needs calories AND protein, carbs and fat in grams — estimate them all, never ask; a call missing any is refused. " +
+        "If the user named a food but not how much or which kind, log one normal serving of the usual plain kind and tell them what you assumed. " +
+        "A meal or category word on its own ('snacks', 'lunch', 'something') names no food: ask what they had first, and log nothing. " +
         "Call it once per meal; several addMeal calls in one turn are fine. " +
         "Breakfast, Lunch and Dinner are once a day: if one is already logged, nothing is added and you are told how to change it. " +
         "NEVER write food with createRecord or updateRecords: those rewrite the whole day and erase meals already logged. " +
@@ -100,6 +102,7 @@ export class ReplaceMealTool extends BaseTool {
         "The user corrects what a meal was → replaceMeal with the corrected items. " +
         "A meal was logged by mistake → replaceMeal with items: []. " +
         "The whole meal is replaced by what you send, and totals are recalculated. " +
+        "An amount or kind the user did not give is assumed and said, as in addMeal. " +
         "Not for a second meal of the same type — two snacks is addMeal twice.";
     static parameters = {
         type: "object",

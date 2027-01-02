@@ -126,8 +126,9 @@ ok("the agent page needs the token like everything else", res.status === 401, `g
 res = await call("/admin/agent", { headers: auth });
 const agent = await res.json();
 ok("the agent page lists every section in the order the model reads them",
-    agent.sections?.map(s => s.key).join() === "identity,profile,recent,now,hardRules,defaults,output,earlier",
+    agent.sections?.map(s => s.key).join() === "identity,profile,recent,hardRules,defaults,output,earlier,now",
     JSON.stringify(agent.sections?.map(s => s.key)));
+ok("the clock has its own section", agent.sections?.find(s => s.key === "now")?.text.includes("RIGHT NOW"));
 ok("each always-sent section carries its text", agent.sections?.find(s => s.key === "hardRules")?.text.includes("HARD RULES"));
 ok("the three routines are listed", agent.routines?.map(r => r.flowType).sort().join() === "goodMorning,goodNight,onboarding",
     JSON.stringify(agent.routines?.map(r => r.flowType)));

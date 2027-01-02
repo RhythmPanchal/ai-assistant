@@ -4,7 +4,7 @@ import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { flags } from "../eval/util.js";
-import { spread, mean } from "../eval/stats.js";
+import { spread, mean, reasoningTokens, requestStats } from "../eval/stats.js";
 
 const args = flags();
 process.env.MONGODB_DB_NAME = args.get("db", "Rasmalai-prod");
@@ -35,8 +35,8 @@ function readTurn(doc) {
     const tools = (doc.messages ?? []).filter(x => x.role === "tool").map(x => ({ name: x.toolName, ok: x.result?.success !== false, durationMs: x.durationMs }));
     return {
         userId: doc.userId, source: doc.source, task: m.task ?? "unknown", day: istDay(doc.messages?.[0]?.timestamp),
-        durationMs: m.durationMs, llmMs: m.llmMs, toolMs: m.toolMs, steps: m.steps, calls: m.calls,
-        tokens: m.tokens ?? {}, listUsd: m.cost?.listUsd ?? null, billedUsd: m.cost?.billedUsd ?? 0,
+        durationMs: m.durationMs, llmMs: m.llmMs, toolMs: m.toolMs, replyStartMs: m.replyStartMs, steps: m.steps, calls: m.calls,
+        tokens: m.tokens ?? {}, listUsd: m.cost?.listUsd ?? null, cachePriced: m.cost?.cachePriced, billedUsd: m.cost?.billedUsd ?? 0,
         models: m.models ?? [], attempts: m.attempts ?? [], reply, tools, metered: Boolean(doc.llmConversationMetadata),
     };
 }
@@ -76,7 +76,8 @@ function vitals({ turns, usage }) {
     }]));
     const perModel = {};
     for (const a of metered.flatMap(t => t.attempts)) {
-        const m = (perModel[`${a.provider}:${a.model}`] ??= { ok: [], failed: [], days: new Set() });
+        const m = (perModel[`${a.provider}:${a.model}`] ??= { ok: [], failed: [], ttft: [], days: new Set() });
+        if (a.ok) m.ttft.push(a.ttftMs);
         (a.ok ? m.ok : m.failed).push(a.latencyMs);
     }
     for (const t of metered) for (const a of t.attempts.filter(x => !x.ok)) perModel[`${a.provider}:${a.model}`].days.add(t.day);
@@ -90,11 +91,13 @@ function vitals({ turns, usage }) {
         latency: spread(metered.map(t => t.durationMs)),
         llm: spread(metered.map(t => t.llmMs)),
         tool: spread(metered.map(t => t.toolMs)),
+        requests: requestStats(metered),
         stepsPerTurn: mean(metered.map(t => t.steps)),
         callsPerTurn: mean(metered.map(t => t.calls)),
         tokensPerTurn: {
             input: mean(metered.map(t => t.tokens.input)), output: mean(metered.map(t => t.tokens.output)),
-            reasoning: mean(metered.map(t => t.tokens.reasoning)), cached: mean(metered.map(t => t.tokens.cached)),
+            reasoning: spread(metered.map(reasoningTokens)), cached: mean(metered.map(t => t.tokens.cached)),
+            cacheWrite: mean(metered.map(t => t.tokens.cacheWrite ?? 0)),
         },
         cacheHitRate: input ? sum(metered, t => t.tokens.cached) / input : null,
         cost: {
@@ -102,6 +105,7 @@ function vitals({ turns, usage }) {
             perTurn: mean(metered.map(t => t.listUsd)),
             perUserPerDay: users.size && days.size ? sum(metered, t => t.listUsd) / users.size / days.size : null,
             unpricedTurns: metered.filter(t => t.listUsd === null).length,
+            cacheUnpricedTurns: metered.filter(t => t.cachePriced === false).length,
         },
         reliability: {
             fallbackRate: metered.length ? metered.filter(t => t.attempts.some(a => !a.ok)).length / metered.length : null,
@@ -124,7 +128,7 @@ function vitals({ turns, usage }) {
         perTask, perTool, perUser,
         perModel: Object.fromEntries(Object.entries(perModel).map(([k, m]) => [k, {
             served: m.ok.length, failed: m.failed.length, failureRate: m.failed.length / (m.ok.length + m.failed.length),
-            servedLatency: spread(m.ok), failedDays: [...m.days].sort(),
+            servedLatency: spread(m.ok), ttft: spread(m.ttft), failedDays: [...m.days].sort(),
         }])),
     };
 }
@@ -156,21 +160,26 @@ function render(p, v, prev) {
     for (const [name, x, y] of [["turn", v.latency, prev.latency], ["LLM", v.llm, prev.llm], ["tools", v.tool, prev.tool]]) {
         L.push(`| ${name} | ${s(x.avg)}${delta(x.avg, y.avg, s)} | ${s(x.p50)} | ${s(x.p95)}${delta(x.p95, y.p95, s)} | ${s(x.p99)} |`);
     }
+    const q = v.requests;
+    for (const [name, x, of] of [["reply start", q.replyStart, `${q.turns} turns`], ["first token, per request", q.ttft, q.requests], ["first output, per request", q.firstOutput, q.requests]]) {
+        L.push(`| ${name} (measured on ${x.n} of ${of}) | ${s(x.avg)} | ${s(x.p50)} | ${s(x.p95)} | ${s(x.p99)} |`);
+    }
     L.push("", `Steps per turn ${v.stepsPerTurn?.toFixed(1) ?? "–"} · model calls per turn ${v.callsPerTurn?.toFixed(1) ?? "–"}`);
     L.push("", "## Tokens and cost", "",
-        `Per turn: input ${n0(v.tokensPerTurn.input)}${delta(v.tokensPerTurn.input, prev.tokensPerTurn.input, n0)} · output ${n0(v.tokensPerTurn.output)} · reasoning ${n0(v.tokensPerTurn.reasoning)} · cached ${n0(v.tokensPerTurn.cached)}`,
+        `Per turn: input ${n0(v.tokensPerTurn.input)}${delta(v.tokensPerTurn.input, prev.tokensPerTurn.input, n0)} · output ${n0(v.tokensPerTurn.output)} · reasoning ${n0(v.tokensPerTurn.reasoning.avg)} (known for ${v.tokensPerTurn.reasoning.n} turns) · cached ${n0(v.tokensPerTurn.cached)} · cache writes ${n0(v.tokensPerTurn.cacheWrite)}`,
         `Cache hit rate ${pct(v.cacheHitRate)}${delta(v.cacheHitRate, prev.cacheHitRate, pct)}`,
         `List cost ${usd(v.cost.listUsd, 2)}${delta(v.cost.listUsd, prev.cost.listUsd, x => usd(x, 2))} · billed ${usd(v.cost.billedUsd, 2)} · per turn ${usd(v.cost.perTurn)} · per user per day ${usd(v.cost.perUserPerDay)} · unpriced turns ${v.cost.unpricedTurns}`);
+    if (v.cost.cacheUnpricedTurns) L.push(`${v.cost.cacheUnpricedTurns} turns had cached tokens with no published cache price, charged at the full input rate`);
     const r = v.reliability;
     const pr = prev.reliability ?? {};
     L.push("", "## Reliability", "",
         `Tool failure rate ${pct(r.toolFailureRate)}${delta(r.toolFailureRate, pr.toolFailureRate, pct)} over ${n0(r.toolCalls)} calls`,
-        `Turns with a failed model attempt ${pct(r.fallbackRate)}${delta(r.fallbackRate, pr.fallbackRate, pct)} · turns served off the lead model ${r.servedOffLead} · error kinds ${JSON.stringify(r.errorKinds)}`,
+        `Turns with a failed model attempt ${pct(r.fallbackRate)}${delta(r.fallbackRate, pr.fallbackRate, pct)} · turns served off the lead model ${r.servedOffLead} · error kinds ${JSON.stringify(r.errorKinds)} · error codes ${JSON.stringify(q.errorCodes)}`,
         `Turns where every model failed (no reply) ${r.deadTurns} of ${n0(r.meteredTurns)} metered, summaries included (${pct(r.deadTurnRate)})`,
-        `Step-limit hits ${r.stepLimitHits} · silent closes (NO_REPLY) ${pct(r.noReplyRate)} · "done — saved" fallbacks ${r.workDoneFallbacks}`);
-    L.push("", "## By model (every attempt, fallbacks included)", "", "| model | served | failed | failure rate | avg when served | p95 when served | failing days |", "|---|---|---|---|---|---|---|");
+        `Step-limit hits ${r.stepLimitHits} · cut-off replies ${q.cutOff} · silent closes (NO_REPLY) ${pct(r.noReplyRate)} · "done — saved" fallbacks ${r.workDoneFallbacks}`);
+    L.push("", "## By model (every attempt, fallbacks included)", "", "| model | served | failed | failure rate | avg when served | p95 when served | first token avg | first token p95 | failing days |", "|---|---|---|---|---|---|---|---|---|");
     for (const [k, x] of Object.entries(v.perModel).sort((a, b) => b[1].served + b[1].failed - a[1].served - a[1].failed)) {
-        L.push(`| ${k} | ${x.served} | ${x.failed} | ${pct(x.failureRate)} | ${s(x.servedLatency.avg)} | ${s(x.servedLatency.p95)} | ${days(x.failedDays)} |`);
+        L.push(`| ${k} | ${x.served} | ${x.failed} | ${pct(x.failureRate)} | ${s(x.servedLatency.avg)} | ${s(x.servedLatency.p95)} | ${s(x.ttft.avg)} | ${s(x.ttft.p95)} | ${days(x.failedDays)} |`);
     }
     L.push("", "## By task", "", "| task | turns | avg | p95 | cost | avg input tokens |", "|---|---|---|---|---|---|");
     for (const [t, x] of Object.entries(v.perTask).sort((a, b) => b[1].turns - a[1].turns)) {
@@ -184,7 +193,6 @@ function render(p, v, prev) {
     for (const [u, x] of Object.entries(v.perUser).sort((a, b) => b[1].costUsd - a[1].costUsd)) {
         L.push(`| ${u} | ${x.turns} | ${x.activeDays} | ${usd(x.costUsd, 2)} | ${n0(x.tokens)} |`);
     }
-    L.push("", "Not measured: time to first token (the agent does not stream).");
     return L.join("\n");
 }
 

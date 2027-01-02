@@ -9,7 +9,7 @@ import { getUserProfile } from "../identity/userManager.js";
 import { createRecord } from "../tools/mongo/createRecord.js";
 import { TraceBuilder, saveTrace, tracingEnabled } from "../tools/mongo/operation/llmTrace.js";
 import { CHAT_HISTORY, ConversationBuilder } from "../tools/mongo/schema/chatHistorySchema.js";
-import { buildSystemInstruction, NO_REPLY } from "./instruction.js";
+import { buildSystemParts, NO_REPLY } from "./instruction.js";
 import chatHistoryKnowledge from "../knowledge/chatHistoryKnowledge.js";
 import userProfileKnowledge from "../knowledge/userProfileKnowledge.js";
 import chatSummaryKnowledge from "../knowledge/chatSummaryKnowledge.js";
@@ -41,7 +41,7 @@ const COMPLETE_FLOW_TOOL = CompleteFlowTool.name;
  *
  * Called from inside the agent loop, after tool results are pushed and before
  * the next request goes out — that ordering is the whole same-reply guarantee.
- * Mutates `messages[0].content` and `loadedSkills`; returns the widened
+ * Mutates the last system message and `loadedSkills`; returns the widened
  * declaration list rather than mutating it, since the caller holds it in a let.
  *
  * Exported so this is tested against real results instead of by reading source:
@@ -60,10 +60,11 @@ export function applyLoadedSkills(results, { messages, toolDeclarations, loadedS
         if (!skill || loadedSkills.has(skill)) continue;
         loadedSkills.add(skill);
 
-        // messages[0] is the system message. Appending keeps the skill after the
-        // base rules, where recency gives it weight — the same reasoning that
-        // puts the ACTIVE ROUTINE block last.
-        if (instruction && messages[0]) messages[0].content += `\n\n${instruction}`;
+        // The last system message, so the skill comes after the base rules, where
+        // recency gives it weight — the same reasoning that puts the ACTIVE
+        // ROUTINE block last.
+        const system = messages.findLast(m => m.role === "system");
+        if (instruction && system) system.content += `\n\n${instruction}`;
 
         const added = registry
             .getDeclarationsFor(toolNames)
@@ -141,12 +142,15 @@ export function flowStateBlock(flow, timeZone = IST_TIMEZONE, dayStartHour = DAY
  * `flows` is injectable for the same reason applyLoadedSkills takes a registry:
  * the fallback path is the one that matters and the only way to exercise it for
  * real is to hand it a context that throws.
+ *
+ * @returns {Promise<{fixed: string, live: string}|null>} the procedure, which is
+ *          cached between turns, apart from the state and data, which are not.
  */
 export async function buildFlowOverlay(flow, { userId, timeZone = IST_TIMEZONE, dayStartHour = DAY_START_HOUR, profile = null, flows = FLOWS } = {}) {
     const definition = flows[flow.flowType];
     if (!definition) return null;
 
-    const parts = [definition.instruction, flowStateBlock(flow, timeZone, dayStartHour)];
+    const live = [flowStateBlock(flow, timeZone, dayStartHour)];
 
     if (typeof definition.buildContext === "function") {
         try {
@@ -155,10 +159,10 @@ export async function buildFlowOverlay(flow, { userId, timeZone = IST_TIMEZONE, 
             // `profile` is the users document runAgent already loaded, so a
             // context about the person (onboarding's) costs no query of its own.
             const context = await definition.buildContext(userId, { timeZone, dayStartHour, flow, profile });
-            if (context) parts.push(context);
+            if (context) live.push(context);
         } catch (err) {
             console.warn(`[runAgent] ${flow.flowType} live context unavailable:`, err.message);
-            parts.push(
+            live.push(
                 `⚠ The live data block for this routine could not be read (${err.message}).\n` +
                 `Ignore any instruction above that tells you not to fetch — you have nothing to work ` +
                 `from, so read what you need with fetchRecord before planning anything.`
@@ -166,7 +170,7 @@ export async function buildFlowOverlay(flow, { userId, timeZone = IST_TIMEZONE, 
         }
     }
 
-    return parts.join("\n\n");
+    return { fixed: definition.instruction, live: live.join("\n\n") };
 }
 
 // openFlow only supersedes flows of the SAME type, so two types can be open at
@@ -324,7 +328,10 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         // model is told it is, and the day a routine files under all have to
         // agree, and they only agree if they read the same two fields.
         const { timeZone, dayStartHour } = dayScope(userProfile);
-        const today = personalDayOf(new Date(), { hour: dayStartHour, timeZone });
+        // One instant for the whole turn, so the clock the model reads cannot fall
+        // in another day than the one worked out here.
+        const now = new Date();
+        const today = personalDayOf(now, { hour: dayStartHour, timeZone });
 
         const { history: chatHistory, carriedFrom } = await chatHistoryKnowledge(userId, {
             timeZone,
@@ -338,7 +345,6 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         // An idle-expiring flow ends a fixed time after the LAST message, not the
         // first: every turn it shapes pushes its expiry forward. A failure costs
         // the extension, never the turn.
-        const now = new Date();
         await Promise.all(activeFlows
             .filter(f => FLOWS[f.flowType]?.idleMinutes)
             .map(f => extendFlow(f._id, new Date(now.getTime() + FLOWS[f.flowType].idleMinutes * 60 * 1000))
@@ -366,7 +372,13 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         // where recency gives them the most weight: raising a goal or tidying
         // the notes is something a routine may do on the way, never its point.
         const upkeep = notesUpkeep(openFlows);
-        const overlays = [nudge, upkeep, ...routineOverlays].filter(Boolean);
+        // Only the first routine's procedure can be cached: a second one comes after
+        // the first one's live data.
+        const [first, ...others] = routineOverlays.filter(Boolean);
+        const overlays = {
+            fixed: [nudge, upkeep, first?.fixed].filter(Boolean),
+            live: [first?.live, ...others.flatMap(o => [o.fixed, o.live])].filter(Boolean),
+        };
 
         // The same overlays, each kept next to what produced it. Joined into
         // the system message they are one undifferentiated block, and which
@@ -375,12 +387,12 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
         const labelledOverlays = [
             nudge && { kind: "nudge", flowType: null, text: nudge },
             upkeep && { kind: "notesUpkeep", flowType: null, text: upkeep },
-            ...routineOverlays.map((text, i) =>
-                text ? { kind: "flow", flowType: activeFlows[i]?.flowType ?? null, text } : null
+            ...routineOverlays.map((o, i) =>
+                o ? { kind: "flow", flowType: activeFlows[i]?.flowType ?? null, text: `${o.fixed}\n\n${o.live}` } : null
             ),
         ].filter(Boolean);
 
-        // 3. Persona + live IST time + overlays. Rebuilt every turn.
+        // 3. Persona + profile + live time + overlays. Rebuilt every turn.
         // The profile is rendered here rather than cached: facts change between
         // turns, and a stale block is how the agent ends up telling someone they
         // are still job hunting.
@@ -392,16 +404,17 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
             // one that had already ended.
             chatSummaryKnowledge(userId, { timeZone, today }),
         ]);
-        const systemInstruction = buildSystemInstruction(overlays, {
+        const systemParts = buildSystemParts(overlays, {
             profile: profileBlock,
             recent: recentBlock,
             carriedFrom,
             timeZone,
             dayStartHour,
+            now,
         });
 
         const messages = [
-            { role: "system", content: systemInstruction },
+            ...systemParts.map(content => ({ role: "system", content })),
             ...chatHistory,
             { role: "user", content: userInstruction },
         ];
@@ -429,7 +442,7 @@ export async function runAgent(userId, userInstruction, source = "telegram", tas
                 profile: profileBlock,
                 recent: recentBlock,
                 carriedFrom,
-                baseChars: systemInstruction.length,
+                baseChars: systemParts.reduce((n, part) => n + part.length, 0),
             });
         }
 

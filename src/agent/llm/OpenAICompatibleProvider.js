@@ -1,4 +1,4 @@
-import { BaseLLMProvider, LLMResponse, ToolCall, makeUsage } from "./BaseLLMProvider.js";
+import { BaseLLMProvider, LLMResponse, ToolCall, isConnectionError, makeUsage } from "./BaseLLMProvider.js";
 
 const DEFAULT_TIMEOUT_MS = 60000;
 
@@ -33,7 +33,8 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
     }
 
     _formatMessages(messages) {
-        return messages.map((msg) => {
+        const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+        const rest = messages.filter((m) => m.role !== "system").map((msg) => {
             if (msg.role === "tool_result") {
                 return {
                     role: "tool",
@@ -58,9 +59,10 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
             }
             return { role: msg.role, content: msg.content };
         });
+        return system ? [{ role: "system", content: system }, ...rest] : rest;
     }
 
-    async chat(messages, tools) {
+    async _send(messages, tools, details) {
         const body = {
             model: this._model,
             messages: this._formatMessages(messages),
@@ -80,19 +82,33 @@ export class OpenAICompatibleProvider extends BaseLLMProvider {
         if (this._apiKey) headers.Authorization = `Bearer ${this._apiKey}`;
 
         // Without a timeout a stalled provider holds the whole agent turn open.
-        const res = await fetch(`${this._baseURL}/chat/completions`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(this._timeoutMs),
-        });
+        const signal = AbortSignal.timeout(this._timeoutMs);
+        let res;
+        let data;
+        try {
+            res = await fetch(`${this._baseURL}/chat/completions`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+                signal,
+            });
+            if (res.ok) data = await res.json();
+        } catch (err) {
+            if (signal.aborted) details.errorCode = "timeout";
+            else if (isConnectionError(err)) details.errorCode = "connection";
+            throw err;
+        }
 
         if (!res.ok) {
+            details.errorCode = String(res.status);
             // Status must survive in the message — classifyQuotaError reads it.
             throw new Error(`[${this._name}] API Error: ${res.status} ${await res.text()}`);
         }
 
-        const data = await res.json();
+        details.stopReason = data.choices?.[0]?.finish_reason ?? null;
+        details.requestId = data.id ?? null;
+        details.servedModel = data.model ?? null;
+
         const msg = data.choices?.[0]?.message;
         if (!msg) throw new Error(`[${this._name}] malformed response: no choices[0].message`);
 
@@ -130,6 +146,7 @@ function readUsage(data) {
         output: u.completion_tokens || 0,
         reasoning: u.completion_tokens_details?.reasoning_tokens || 0,
         cached: u.prompt_tokens_details?.cached_tokens || 0,
+        cacheWrite: u.prompt_tokens_details?.cache_write_tokens || 0,
         total: u.total_tokens ?? null,
         billedUsd: typeof u.cost === "number" ? u.cost : null,
     });

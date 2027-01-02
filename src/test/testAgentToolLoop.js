@@ -23,6 +23,7 @@ const { ToolResult } = await import("../agent/tools/BaseTool.js");
 const { default: toolRegistry } = await import("../agent/tools/definitions/index.js");
 const { runWithUserContext } = await import("../identity/userContext.js");
 const { getDB } = await import("../tools/mongo/mongoClient.js");
+const { TraceBuilder } = await import("../tools/mongo/operation/llmTrace.js");
 
 const USER = 900040;
 const db = await getDB();
@@ -131,6 +132,32 @@ test("argument key order does not disguise a repeat", async () => {
     const calls = stubTools(ok);
     await turn("spent 30 on a coke");
     assert.strictEqual(countOf(calls, "createRecord"), 1);
+});
+
+// ── the clock ─────────────────────────────────────────────────────────────
+test("the clock closes the system text, and is never saved or replayed", async () => {
+    const wire = scriptModel([callTool("fetchRecord", { collection: "expenseRegister", filters: {} }, "c1"), say("nothing yet")]);
+    stubTools(() => new ToolResult(true, "Fetched 0 records", []));
+    await turn("what about the clock");
+
+    const system = wire[0].filter(m => m.role === "system");
+    assert.match(system.at(-1).content, /^=+\nRIGHT NOW\n=+\nTheir day: \d/);
+    assert.ok(!/Their day: \d|Clock:/.test(JSON.stringify(system.slice(0, -1))), "no clock in what is cached");
+    assert.deepStrictEqual(wire[0].at(-1), { role: "user", content: "what about the clock" });
+    assert.deepStrictEqual(wire[1].slice(0, wire[0].length), wire[0], "step 2 only adds to step 1");
+
+    assert.ok(!JSON.stringify((await lastTurn()).messages).includes("RIGHT NOW"));
+    const next = scriptModel([say("ok")]);
+    await turn("and now");
+    assert.ok(!JSON.stringify(next[0].filter(m => m.role !== "system")).includes("RIGHT NOW"));
+});
+
+test("a trace leaves every system message out", () => {
+    const messages = [{ role: "system", content: "shared" }, { role: "system", content: "clock" }, { role: "user", content: "hi" }];
+    const trace = new TraceBuilder({ conversationId: "c", userId: USER }).startStep(1, [], messages);
+    messages.push({ role: "assistant", content: "ok" });
+    trace.startStep(2, [], messages);
+    assert.deepStrictEqual(trace.steps.map(s => s.request.map(m => [m.role, m.content])), [[["user", "hi"]], [["assistant", "ok"]]]);
 });
 
 // ── reactions ─────────────────────────────────────────────────────────────

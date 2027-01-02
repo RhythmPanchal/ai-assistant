@@ -116,7 +116,7 @@ const llmTraceSchema = {
            * appended since the last step, never the whole array. The array
            * grows by a couple of messages per step while its first twenty stay
            * identical, so storing it whole would write the same prompt once per
-           * step. Step 1 carries everything but the system message, which is
+           * step. Step 1 carries everything but the system messages, which are
            * held once above.
            */
           request: {
@@ -147,7 +147,7 @@ const llmTraceSchema = {
                 latencyMs: { bsonType: ["int", "long"] },
                 errorKind: { bsonType: ["string", "null"] },
                 errorMessage: { bsonType: ["string", "null"] },
-                finishReason: { bsonType: ["string", "null"] },
+                finishReason: { bsonType: ["string", "null"], description: "The attempt's stopReason, in the provider's own word." },
                 // The provider's own response object, clipped. Carries the
                 // finish reason, safety verdicts and the text as it was before
                 // this codebase normalised it — the difference between "the

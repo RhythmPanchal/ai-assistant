@@ -19,9 +19,9 @@ const byTool = decls
     .map((d) => ({ name: d.name, t: tok(JSON.stringify(d)) }))
     .sort((a, b) => b.t - a.t);
 
-const base = tok(buildSystemInstruction([]));
-const night = tok(buildSystemInstruction([goodNightFlow.instruction]));
-const morning = tok(buildSystemInstruction([goodMorningFlow.instruction]));
+const base = tok(buildSystemInstruction());
+const night = tok(buildSystemInstruction({ fixed: [goodNightFlow.instruction] }));
+const morning = tok(buildSystemInstruction({ fixed: [goodMorningFlow.instruction] }));
 const allTools = byTool.reduce((n, x) => n + x.t, 0);
 
 console.log("\n1. WHERE THE TOKENS ARE  (per request, before history)\n");

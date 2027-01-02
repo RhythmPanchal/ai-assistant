@@ -155,6 +155,15 @@ test("every tool has a non-empty description and is executable", () => {
     }
 });
 
+test("a clear reminder time is not confirmed first, and picking what to cancel or delete still is", () => {
+    const text = (name) => toolRegistry.getTool(name).toFunctionDeclaration().description;
+    assert.match(text("createOneTimeReminder"), /When the time is clear .* call this straight away/);
+    assert.match(text("createOneTimeReminder"), /Ask first only when the time is missing or unclear/);
+    assert.doesNotMatch(text("createOneTimeReminder"), /confirm/i);
+    assert.match(text("cancelReminder"), /ask which one before calling this/);
+    assert.match(text("deleteRecord"), /ask before calling this/);
+});
+
 test("descriptions are clean UTF-8 (master shipped mojibake em-dashes)", () => {
     const bad = toolRegistry
         .getToolDeclarations()

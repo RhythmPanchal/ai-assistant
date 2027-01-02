@@ -426,7 +426,7 @@ router.get("/admin/agent", (req, res) => {
             versions: codeVersions(),
             sections: SECTION_ORDER.map(key => ({
                 key,
-                text: buildSystemInstruction([], { order: [key], carriedFrom: key === "earlier" ? "<an earlier day>" : null }),
+                text: buildSystemInstruction({}, { order: [key], carriedFrom: key === "earlier" ? "<an earlier day>" : null }),
             })),
             routines: Object.entries(FLOW_OVERLAYS).map(([flowType, text]) => ({ flowType, text: text.trim() })),
             skills: Object.values(SKILLS).map(({ name, summary, toolNames, instruction }) => ({ name, summary, toolNames, instruction: instruction.trim() })),
