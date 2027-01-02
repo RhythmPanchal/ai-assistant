@@ -1,6 +1,6 @@
 # Measured results
 
-Every figure comes from a committed eval or from production data (`Rasmalai-prod`, 898 logged agent turns, 2026-09-04 to 2026-11-28, a handful of users). Regenerate the production figures with:
+Every figure comes from a committed eval or from production data (`Rasmalai-prod`, 898 logged agent turns, 2026-09-04 to 2026-11-28, a handful of users), except the thinking times, which come from four direct live requests. Regenerate the production figures with:
 
 ```bash
 node src/test/analyzeTurns.js
